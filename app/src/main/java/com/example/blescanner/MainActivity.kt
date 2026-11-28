@@ -1,18 +1,31 @@
 package com.example.blescanner
 
-import android.Manifest
 import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.location.LocationManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.Settings
 import android.util.Log
 import android.widget.Button
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
+import androidx.core.content.edit
+import androidx.core.location.LocationManagerCompat
+import com.example.blescanner.location.CollectionPermissions
+import com.example.blescanner.location.FusedLocationSource
+import com.example.blescanner.location.InMemoryVisitRepository
+import com.example.blescanner.location.VisitCoordinator
+import com.example.blescanner.location.VisitStatus
 import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
@@ -24,31 +37,24 @@ class MainActivity : AppCompatActivity() {
     private lateinit var startButton: Button
     private lateinit var stopButton: Button
 
-    private val permissionLauncher =
-        registerForActivityResult(
-            ActivityResultContracts.RequestMultiplePermissions()
-        ) { permissions ->
-
-            val allGranted =
-                permissions.values.all { it }
-
-            if (allGranted) {
-                statusText.text =
-                    "Permission OK\nReady to scan"
-
-                startButton.isEnabled = true
-                testHttpButton.isEnabled = true
-
-                fetchLocation()
-
-            } else {
-                statusText.text =
-                    "Bluetooth / Location permission required"
-
-                startButton.isEnabled = false
-                testHttpButton.isEnabled = false
-            }
+    private lateinit var visitStatusText: TextView
+    private lateinit var visits: VisitCoordinator
+    private val handler = Handler(Looper.getMainLooper())
+    private val visitTick = object : Runnable {
+        override fun run() {
+            if (visits.tick()) handler.postDelayed(this, 1_000)
         }
+    }
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        if (hasScanPermission()) {
+            startCollection()
+        } else {
+            statusText.setText(R.string.scan_permission_required)
+        }
+    }
 
     override fun onCreate(
         savedInstanceState: Bundle?
@@ -70,7 +76,20 @@ class MainActivity : AppCompatActivity() {
             findViewById(R.id.stopButton)
 
         sensorBleClient =
-            SensorBleClient(this)
+            SensorBleClient(applicationContext)
+
+        visitStatusText = findViewById(R.id.visitStatusText)
+        visits = VisitCoordinator(
+            FusedLocationSource(applicationContext),
+            visitRepository,
+            SystemClock::elapsedRealtimeNanos,
+            ::showVisitStatus
+        )
+        sensorBleClient.onObservation = visits::observe
+        sensorBleClient.onScanFailed = {
+            stopCollection()
+            statusText.setText(R.string.scan_failed)
+        }
 
         sensorBleClient.listener =
             object :
@@ -131,9 +150,6 @@ class MainActivity : AppCompatActivity() {
                             Timestamp:
                             ${sensorData.timestamp}
 
-                            Location:
-                            ${sensorData.lat}, ${sensorData.lon}
-
                             --- Server Response ---
                             $responseDetails
                             """.trimIndent()
@@ -161,9 +177,6 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
-
-        startButton.isEnabled = false
-        testHttpButton.isEnabled = false
 
         /*
          * 실제 센서 없이 서버 POST만 시험하는 버튼.
@@ -237,55 +250,70 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
+        statusText.setText(R.string.scan_ready)
         startButton.setOnClickListener {
-
-            if (!isBluetoothEnabled()) {
-
-                val intent =
-                    Intent(
-                        BluetoothAdapter.ACTION_REQUEST_ENABLE
-                    )
-
-                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-                    ActivityCompat.checkSelfPermission(
-                        this,
-                        Manifest.permission.BLUETOOTH_CONNECT
-                    ) == PackageManager.PERMISSION_GRANTED
-                ) {
-                    startActivity(intent)
-                }
-
-
+            if (!hasScanPermission()) {
+                requestPermissions()
             } else {
-
-                fetchLocation()
-
-                sensorBleClient.startScan()
-
-                statusText.text =
-                    """
-                    BLE SCANNING...
-
-                    Waiting for 13-byte sensor ServiceData...
-                    """.trimIndent()
+                startCollection()
             }
         }
 
         stopButton.setOnClickListener {
-
-            sensorBleClient.stopScan()
-
-            statusText.text =
-                "BLE scan stopped"
+            stopCollection()
+            statusText.setText(R.string.scan_stopped)
         }
-
-        requestPermissions()
     }
 
-    private fun fetchLocation() {
+    private fun startCollection() {
+        if (!hasScanPermission()) return
+        try {
+            if (!isBluetoothEnabled()) {
+                startActivity(Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                return
+            }
+        } catch (_: SecurityException) {
+            statusText.setText(R.string.scan_permission_required)
+            return
+        }
 
-        sensorBleClient.currentLat = 0.0
-        sensorBleClient.currentLon = 0.0
+        val locationManager = getSystemService(LocationManager::class.java)
+        if (locationManager == null || !LocationManagerCompat.isLocationEnabled(locationManager)) {
+            statusText.setText(R.string.scan_location_disabled)
+            return
+        }
+
+        // Establish the location session clock before the scanner can deliver advertisements.
+        visits.start()
+        if (sensorBleClient.startScan()) {
+            handler.removeCallbacks(visitTick)
+            handler.postDelayed(visitTick, 1_000)
+            statusText.setText(R.string.scan_running)
+        } else {
+            stopCollection()
+            statusText.setText(R.string.scan_failed)
+        }
+    }
+
+    private fun stopCollection() {
+        handler.removeCallbacks(visitTick)
+        visits.stop()
+        sensorBleClient.stopScan()
+        visitStatusText.setText(R.string.visit_idle)
+    }
+
+    private fun showVisitStatus(status: VisitStatus) {
+        visitStatusText.setText(
+            when (status) {
+                VisitStatus.WAITING -> R.string.visit_waiting
+                VisitStatus.RECORDED -> R.string.visit_recorded
+                VisitStatus.NO_FIX -> R.string.visit_no_fix
+                VisitStatus.LOW_ACCURACY -> R.string.visit_low_accuracy
+                VisitStatus.PERMISSION -> R.string.visit_permission
+                VisitStatus.DISABLED -> R.string.visit_disabled
+                VisitStatus.UNAVAILABLE -> R.string.visit_unavailable
+            }
+        )
     }
 
     private fun parseAndFormatResponse(
@@ -330,35 +358,46 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun scanPermissions(): List<String> = CollectionPermissions.scan(Build.VERSION.SDK_INT)
+
+    private fun hasPermission(permission: String): Boolean =
+        ActivityCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+
+    private fun hasScanPermission(): Boolean = scanPermissions().all(::hasPermission)
+
     private fun requestPermissions() {
-
-        val permissions =
-            mutableListOf<String>()
-
-        if (
-            Build.VERSION.SDK_INT >=
-            Build.VERSION_CODES.S
-        ) {
-            permissions.add(
-                Manifest.permission.BLUETOOTH_SCAN
-            )
-
-            permissions.add(
-                Manifest.permission.BLUETOOTH_CONNECT
-            )
+        val scanPermissions = scanPermissions()
+        val permissions = (scanPermissions + CollectionPermissions.location).distinct()
+        val prefs = getPreferences(MODE_PRIVATE)
+        val deniedWithoutRationale = scanPermissions.any {
+            !hasPermission(it) && prefs.getBoolean(it, false) &&
+                !ActivityCompat.shouldShowRequestPermissionRationale(this, it)
+        }
+        if (deniedWithoutRationale) {
+            AlertDialog.Builder(this)
+                .setMessage(R.string.scan_permission_required)
+                .setPositiveButton(R.string.permission_settings) { _, _ ->
+                    val uri = Uri.fromParts("package", packageName, null)
+                    startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, uri))
+                }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            return
         }
 
-        permissions.add(
-            Manifest.permission.ACCESS_FINE_LOCATION
-        )
-
-        permissions.add(
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        )
-
-        permissionLauncher.launch(
-            permissions.toTypedArray()
-        )
+        val launch = {
+            prefs.edit { permissions.forEach { putBoolean(it, true) } }
+            permissionLauncher.launch(permissions.toTypedArray())
+        }
+        if (permissions.any { ActivityCompat.shouldShowRequestPermissionRationale(this, it) }) {
+            AlertDialog.Builder(this)
+                .setMessage(R.string.collection_permission_rationale)
+                .setPositiveButton(android.R.string.ok) { _, _ -> launch() }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+        } else {
+            launch()
+        }
     }
 
     private fun isBluetoothEnabled(): Boolean {
@@ -373,10 +412,21 @@ class MainActivity : AppCompatActivity() {
             ?.isEnabled == true
     }
 
+    override fun onStop() {
+        val wasScanning = sensorBleClient.isScanning
+        stopCollection()
+        if (wasScanning) statusText.setText(R.string.scan_ready)
+        super.onStop()
+    }
+
     override fun onDestroy() {
-
-        sensorBleClient.stopScan()
-
+        sensorBleClient.listener = null
+        sensorBleClient.onObservation = null
+        sensorBleClient.onScanFailed = null
         super.onDestroy()
+    }
+
+    companion object {
+        private val visitRepository = InMemoryVisitRepository()
     }
 }

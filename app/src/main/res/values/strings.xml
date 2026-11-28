@@ -1,3 +1,19 @@
 <resources>
     <string name="app_name">BLEScanner</string>
+    <string name="scan_ready">Ready to scan</string>
+    <string name="scan_stopped">BLE scan stopped</string>
+    <string name="scan_running">BLE scanning…</string>
+    <string name="scan_location_disabled">Turn on device location to receive BLE sensor advertisements.</string>
+    <string name="visit_idle">Visit location: scan stopped</string>
+    <string name="visit_waiting">Visit location: waiting for sensor and location</string>
+    <string name="visit_recorded">Visit location recorded on this device</string>
+    <string name="visit_no_fix">Visit location unavailable. Try again where the sky is visible.</string>
+    <string name="visit_low_accuracy">Visit location accuracy is too low. Enable precise location or move outdoors.</string>
+    <string name="visit_permission">Allow location in app settings to record visits.</string>
+    <string name="visit_disabled">Turn on device location, then restart the scan to record visits.</string>
+    <string name="visit_unavailable">Visit location unavailable. Check Google Play services and restart the scan.</string>
+    <string name="scan_permission_required">Allow Bluetooth permissions where applicable and precise location in app settings to scan for sensors.</string>
+    <string name="permission_settings">Open settings</string>
+    <string name="collection_permission_rationale">Bluetooth detects nearby sensors. Location records where you detected them.</string>
+    <string name="scan_failed">Unable to start or continue BLE scanning.</string>
 </resources>
