@@ -13,3 +13,8 @@
 .externalNativeBuild
 .cxx
 local.properties
+
+__pycache__/
+*.py[cod]
+/server/game.db
+/server/game.db-*
