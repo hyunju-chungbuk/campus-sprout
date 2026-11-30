@@ -5,6 +5,7 @@ import sqlite3
 from flask import Flask
 
 from routes_collection import create_collection_blueprint
+from routes_mission import create_mission_blueprint
 
 
 SERVER_DIR = Path(__file__).resolve().parent
@@ -31,6 +32,7 @@ app = Flask(__name__)
 app.config["DATABASE_PATH"] = DATABASE_PATH
 init_db(app.config["DATABASE_PATH"])
 app.register_blueprint(create_collection_blueprint(connect_db))
+app.register_blueprint(create_mission_blueprint(connect_db))
 
 
 @app.get("/health")

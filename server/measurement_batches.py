@@ -5,8 +5,9 @@ import json
 from math import asin, cos, fsum, isclose, pi, radians, sin, sqrt
 import re
 
+from mission_queries import GOAL, find_current_mission
 
-GOAL = 5
+
 PAIR_COUNT = GOAL * (GOAL - 1) // 2
 EARTH_RADIUS_METERS = 6_371_008.8
 DISTANCE_TOLERANCE_METERS = 1e-6
@@ -197,14 +198,10 @@ def submit_batch(db, client_id, session_id, batch_id, request_hash, payload):
     if session[0] != "collecting":
         raise BatchError(409, "종료된 세션입니다.")
 
-    mission = db.execute(
-        """SELECT mission_id, state FROM missions WHERE client_id = ?
-           ORDER BY (state = 'collecting') DESC, started_at DESC, rowid DESC LIMIT 1""",
-        (client_id,),
-    ).fetchone()
+    mission = find_current_mission(db, client_id)
     if mission is None:
         raise BatchError(409, "수집을 연결할 미션이 없습니다.")
-    mission_id, state = mission
+    mission_id, state, _ = mission
     completion = payload["completion"]
     if state == "completed" and completion is not None:
         raise BatchError(409, "이미 완료된 미션입니다.")
