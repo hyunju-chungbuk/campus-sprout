@@ -1,5 +1,7 @@
 from contextlib import closing
+from datetime import UTC, datetime
 import sqlite3
+from uuid import uuid4
 
 from flask import Blueprint, current_app, request
 
@@ -59,5 +61,40 @@ def create_mission_blueprint(connect_db):
                 "reward": reward,
             },
         }
+
+    @mission.post("/next")
+    def next_mission():
+        client_id = request.headers.get("X-Client-Id", "").strip()
+        if not client_id:
+            return {"status": "ERROR", "message": "X-Client-Id 헤더가 필요합니다.", "data": None}, 400
+        if request.get_json(silent=True) != {}:
+            return {"status": "ERROR", "message": "본문은 빈 JSON 객체여야 합니다.", "data": None}, 400
+
+        try:
+            with closing(connect_db(current_app.config["DATABASE_PATH"], existing_only=True)) as db, db:
+                # A second request must observe the mission inserted by the first.
+                db.execute("BEGIN IMMEDIATE")
+                current = find_current_mission(db, client_id)
+                if current is None:
+                    return {"status": "ERROR", "message": "현재 미션이 없습니다.", "data": None}, 404
+                if current[1] != "completed":
+                    return {"status": "ERROR", "message": "이전 미션이 완료되지 않았습니다.", "data": None}, 409
+
+                mission_id = str(uuid4())
+                started_at = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+                db.execute(
+                    """INSERT INTO missions (mission_id, client_id, state, started_at)
+                       VALUES (?, ?, 'collecting', ?)""",
+                    (mission_id, client_id, started_at),
+                )
+        except sqlite3.Error:
+            current_app.logger.exception("Next mission creation failed")
+            return {"status": "ERROR", "message": "다음 미션을 시작하지 못했습니다.", "data": None}, 503
+
+        return {
+            "status": "OK",
+            "message": "성공",
+            "data": {"missionId": mission_id, "distinctCount": 0, "goal": GOAL, "state": "collecting"},
+        }, 201
 
     return mission

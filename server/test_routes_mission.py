@@ -1,8 +1,11 @@
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import UTC, datetime
 from itertools import combinations
 from math import fsum, radians
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 
@@ -177,3 +180,154 @@ class CurrentMissionTest(unittest.TestCase):
         with patch.dict(app.config, {"DATABASE_PATH": missing}), self.assertLogs(app.logger):
             self.assert_api_error(self.get_mission(), 503)
         self.assertFalse(missing.exists())
+
+    def next_mission(self, client_id="client-a"):
+        return app.test_client().post(
+            "/api/v1/mission/next", headers={"X-Client-Id": client_id}, json={},
+        )
+
+    def test_next_mission_starts_at_zero_and_preserves_existing_data(self):
+        self.start("m-old", sensors=SENSORS[:5])
+        self.finish("m-old", SENSORS[:5])
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute(
+                "INSERT INTO collection_sessions VALUES ('s-old', 'client-a', 'closed', ?, ?)",
+                (NOW, NOW),
+            )
+            db.execute("INSERT INTO measurement_batches VALUES ('s-old', 'b1', 1, 0, 'hash', '{}')")
+            db.execute(
+                """INSERT INTO measurements
+                   (session_id, batch_id, sensor_id, measured_at, temperature_c, co2_ppm)
+                   VALUES ('s-old', 'b1', 'sensor 01', ?, 25.1, 710)""",
+                (NOW,),
+            )
+            db.execute(
+                """INSERT INTO game_states (client_id, growth, stage, temperature_state, co2_state)
+                   VALUES ('client-a', 42, 'growing', 'normal', 'high')"""
+            )
+            db.execute("INSERT INTO nutrient_inventory VALUES ('client-a', 'advanced', 3)")
+        queries = [
+            "SELECT * FROM missions WHERE mission_id = 'm-old'",
+            "SELECT * FROM collection_sessions",
+            "SELECT * FROM measurement_batches",
+            "SELECT * FROM measurements",
+            "SELECT * FROM mission_sensors ORDER BY accepted_order",
+            "SELECT * FROM rewards",
+            "SELECT * FROM game_states",
+            "SELECT * FROM nutrient_inventory",
+        ]
+        before = [self.rows(query) for query in queries]
+
+        response = self.next_mission()
+        self.assertEqual(response.status_code, 201)
+        payload = response.get_json()
+        mission_id = payload["data"]["missionId"]
+        self.assertTrue(mission_id)
+        self.assertNotEqual(mission_id, "m-old")
+        self.assertEqual(payload, {
+            "status": "OK", "message": "성공", "data": {
+                "missionId": mission_id, "distinctCount": 0, "goal": 5, "state": "collecting",
+            },
+        })
+        current = self.get_mission().get_json()["data"]
+        self.assertEqual(current, {
+            **payload["data"], "sensorIds": [], "averageDistanceMeters": None, "reward": None,
+        })
+        client_id, started_at = self.rows(
+            "SELECT client_id, started_at FROM missions WHERE state = 'collecting'"
+        )[0]
+        self.assertEqual(client_id, "client-a")
+        self.assertEqual(datetime.fromisoformat(started_at).tzinfo, UTC)
+        self.assertEqual([self.rows(query) for query in queries], before)
+
+    def test_api_03_counts_a_previous_sensor_in_the_new_mission(self):
+        self.start("m-old", sensors=SENSORS[:5])
+        self.finish("m-old", SENSORS[:5])
+        next_response = self.next_mission()
+        self.assertEqual(next_response.status_code, 201)
+        mission_id = next_response.get_json()["data"]["missionId"]
+
+        headers = {"X-Client-Id": "client-a"}
+        started = self.client.post("/api/v1/collection/sessions", headers=headers, json={})
+        self.assertEqual(started.status_code, 201)
+        session_id = started.get_json()["data"]["sessionId"]
+        accepted = self.client.post(
+            f"/api/v1/collection/sessions/{session_id}/measurements",
+            headers=headers,
+            json={
+                "batchId": "new-batch",
+                "measurements": [{
+                    "sensorId": "sensor 01", "measuredAt": NOW, "temperatureC": 25.1, "co2Ppm": 710,
+                }],
+                "completion": None,
+            },
+        )
+        self.assertEqual(accepted.status_code, 200)
+        self.assertEqual(accepted.get_json()["data"]["missionId"], mission_id)
+        self.assertEqual(accepted.get_json()["data"]["distinctCount"], 1)
+        current = self.get_mission().get_json()["data"]
+        self.assertEqual((current["missionId"], current["sensorIds"]), (mission_id, ["sensor 01"]))
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM mission_sensors WHERE mission_id = 'm-old'"), [(5,)])
+
+    def test_next_mission_rejects_an_incomplete_current_mission(self):
+        self.start("m-old", started_at=OLDER, sensors=SENSORS[:5])
+        self.finish("m-old", SENSORS[:5])
+        self.start("m-active")
+        self.assert_api_error(self.next_mission(), 409)
+        self.assertEqual(self.rows("SELECT mission_id FROM missions ORDER BY mission_id"),
+                         [("m-active",), ("m-old",)])
+
+    def test_next_mission_does_not_create_a_first_mission_or_use_another_users_completion(self):
+        self.start("m-b", client_id="client-b", sensors=SENSORS[:5])
+        self.finish("m-b", SENSORS[:5])
+        self.assert_api_error(self.next_mission(), 404)
+        self.assert_api_error(self.next_mission("unknown"), 404)
+        self.assertEqual(self.rows("SELECT mission_id FROM missions"), [("m-b",)])
+        self.assertEqual(self.rows("SELECT client_id FROM users ORDER BY client_id"),
+                         [("client-a",), ("client-b",)])
+
+    def test_next_mission_rejects_invalid_header_or_body(self):
+        self.start("m-old", sensors=SENSORS[:5])
+        self.finish("m-old", SENSORS[:5])
+        path = "/api/v1/mission/next"
+        headers = {"X-Client-Id": "client-a"}
+        for request in [
+            {"json": {}}, {"headers": {"X-Client-Id": "  "}, "json": {}},
+            {"headers": headers}, {"headers": headers, "json": []},
+            {"headers": headers, "data": "{", "content_type": "application/json"},
+            {"headers": headers, "json": {"missionId": "m-old"}},
+        ]:
+            with self.subTest(request=request):
+                self.assert_api_error(self.client.post(path, **request), 400)
+        self.assertEqual(self.rows("SELECT mission_id FROM missions"), [("m-old",)])
+
+    def test_concurrent_next_requests_create_only_one_collecting_mission(self):
+        self.start("m-old", sensors=SENSORS[:5])
+        self.finish("m-old", SENSORS[:5])
+        ready = Barrier(2, timeout=5)
+
+        def request_next():
+            ready.wait()
+            return self.next_mission()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            requests = [executor.submit(request_next) for _ in range(2)]
+            responses = [result.result(timeout=10) for result in requests]
+        self.assertEqual(sorted(response.status_code for response in responses), [201, 409])
+        winner = next(response for response in responses if response.status_code == 201)
+        mission_id = winner.get_json()["data"]["missionId"]
+        self.assertEqual(self.rows("SELECT mission_id FROM missions WHERE state = 'collecting'"), [(mission_id,)])
+        self.assert_api_error(self.next_mission(), 409)
+
+    def test_next_mission_insert_failure_preserves_old_mission(self):
+        self.start("m-old", sensors=SENSORS[:5])
+        self.finish("m-old", SENSORS[:5])
+        with closing(connect_db(self.database_path)) as db, db:
+            db.executescript(
+                """CREATE TRIGGER fail_next_mission BEFORE INSERT ON missions
+                   BEGIN SELECT RAISE(ABORT, 'test failure'); END;"""
+            )
+        with self.assertLogs(app.logger):
+            self.assert_api_error(self.next_mission(), 503)
+        self.assertEqual(self.rows("SELECT mission_id, state FROM missions"), [("m-old", "completed")])
+        self.assertEqual(self.get_mission().get_json()["data"]["reward"], {"grade": "advanced", "quantity": 1})
