@@ -4,6 +4,10 @@ import sqlite3
 
 from flask import Flask
 
+from game_state import ensure_game_state
+from routes_collection import create_collection_blueprint
+from routes_mission import create_mission_blueprint
+
 
 SERVER_DIR = Path(__file__).resolve().parent
 DATABASE_PATH = SERVER_DIR / "game.db"
@@ -20,14 +24,17 @@ def connect_db(database_path: Path, *, existing_only: bool = False) -> sqlite3.C
 
 
 def init_db(database_path: Path = DATABASE_PATH) -> None:
-    with closing(connect_db(database_path)) as connection:
+    with closing(connect_db(database_path)) as connection, connection:
         connection.execute("PRAGMA journal_mode = WAL")
         connection.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+        ensure_game_state(connection)
 
 
 app = Flask(__name__)
 app.config["DATABASE_PATH"] = DATABASE_PATH
 init_db(app.config["DATABASE_PATH"])
+app.register_blueprint(create_collection_blueprint(connect_db))
+app.register_blueprint(create_mission_blueprint(connect_db))
 
 
 @app.get("/health")
