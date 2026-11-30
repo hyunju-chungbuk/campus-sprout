@@ -6,7 +6,7 @@ from math import asin, cos, fsum, isclose, pi, radians, sin, sqrt
 import re
 
 from environment import refresh_environment
-from mission_queries import GOAL, find_current_mission
+from mission_queries import GOAL, find_current_mission, pin_mission_coordinates, read_sensor_catalog
 
 
 PAIR_COUNT = GOAL * (GOAL - 1) // 2
@@ -47,7 +47,7 @@ def _utc_now():
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
-def _measurement(row, sensors):
+def _measurement(row, sensors, earliest):
     required = {"sensorId", "measuredAt", "temperatureC", "co2Ppm"}
     if not isinstance(row, dict) or not required <= row.keys() <= required | {"rssi"}:
         return None
@@ -71,19 +71,32 @@ def _measurement(row, sensors):
     ):
         return None
     try:
-        measured_at = datetime.fromisoformat(timestamp).isoformat().replace("+00:00", "Z")
+        measured_at = datetime.fromisoformat(timestamp)
     except ValueError:
         return None
-    return sensor_id, measured_at, temp, co2, rssi
+    if measured_at < earliest:
+        return None
+    return sensor_id, measured_at.isoformat().replace("+00:00", "Z"), temp, co2, rssi
 
 
-def _read_measurements(rows, sensors):
+def _read_measurements(db, client_id, rows, sensors, earliest):
     accepted = {}
     for row in rows:
-        reading = _measurement(row, sensors)
-        if reading is not None:
-            # The schema identifies a reading within a batch by sensor and time.
-            accepted.setdefault(reading[:2], reading)
+        reading = _measurement(row, sensors, earliest)
+        if reading is None or reading[:2] in accepted:
+            continue
+        sensor_id, measured_at, *_ = reading
+        # The enclosing write transaction serializes this check with measurement inserts.
+        already_stored = db.execute(
+            """SELECT 1 FROM measurements
+               JOIN collection_sessions USING (session_id)
+               WHERE measurements.sensor_id = ? AND measurements.measured_at = ?
+                 AND collection_sessions.client_id = ?
+               LIMIT 1""",
+            (sensor_id, measured_at, client_id),
+        ).fetchone()
+        if already_stored is None:
+            accepted[reading[:2]] = reading
     if rows and not accepted:
         raise BatchError(422, "유효한 측정값이 없습니다.")
     return list(accepted.values()), len(rows) - len(accepted)
@@ -182,7 +195,7 @@ def _record_candidates(db, mission_id, readings, sensors, candidates, now):
 
 def submit_batch(db, client_id, session_id, batch_id, request_hash, payload):
     session = db.execute(
-        "SELECT state FROM collection_sessions WHERE session_id = ? AND client_id = ?",
+        "SELECT state, started_at FROM collection_sessions WHERE session_id = ? AND client_id = ?",
         (session_id, client_id),
     ).fetchone()
     if session is None:
@@ -203,16 +216,24 @@ def submit_batch(db, client_id, session_id, batch_id, request_hash, payload):
     mission = find_current_mission(db, client_id)
     if mission is None:
         raise BatchError(409, "수집을 연결할 미션이 없습니다.")
-    mission_id, state, _ = mission
+    mission_id, state, _, mission_started_at = mission
     completion = payload["completion"]
     if state == "completed" and completion is not None:
         raise BatchError(409, "이미 완료된 미션입니다.")
 
+    try:
+        earliest = max(datetime.fromisoformat(session[1]), datetime.fromisoformat(mission_started_at))
+        if earliest.tzinfo is None:
+            raise ValueError("Collection timestamps must have a timezone")
+    except (TypeError, ValueError) as error:
+        raise BatchError(503, "수집 시작 시각을 확인하지 못했습니다.") from error
+    if state == "collecting":
+        pin_mission_coordinates(db, mission_id)
     sensors = {
         sensor_id: (lat, lon, enabled)
-        for sensor_id, lat, lon, enabled in db.execute("SELECT sensor_id, lat, lon, enabled FROM sensors")
+        for sensor_id, lat, lon, enabled in read_sensor_catalog(db, mission_id)
     }
-    readings, rejected = _read_measurements(payload["measurements"], sensors)
+    readings, rejected = _read_measurements(db, client_id, payload["measurements"], sensors, earliest)
     candidates = dict(db.execute(
         "SELECT sensor_id, accepted_order FROM mission_sensors WHERE mission_id = ?",
         (mission_id,),
@@ -246,6 +267,6 @@ def submit_batch(db, client_id, session_id, batch_id, request_hash, payload):
            VALUES (?, ?, ?, ?, ?, ?, ?)""",
         [(session_id, batch_id, *reading) for reading in readings],
     )
-    if readings:
+    if readings and state == "collecting":
         refresh_environment(db, client_id, session_id, now)
     return response

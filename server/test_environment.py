@@ -104,7 +104,7 @@ class EnvironmentUpdateTest(unittest.TestCase):
 
     def test_each_sensor_contributes_only_its_latest_reading(self):
         recent = "2026-11-30T05:00:00.100000Z"
-        earlier = "2026-11-30T04:59:59Z"
+        earlier = "2026-11-30T05:00:00.010000Z"
         response = self.post("b1", recent, [
             self.reading("sensor 01", 30, 2500, recent),
             self.reading("sensor 01", 2, 100),
@@ -112,6 +112,7 @@ class EnvironmentUpdateTest(unittest.TestCase):
             self.reading("sensor 02", 10, 1500),
         ])
         self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["data"]["accepted"], 4)
         self.assertEqual(self.environment(), ("normal", "high", recent))
 
     def test_open_source_zero_temperature_keeps_latest_valid_temperature_and_uses_latest_co2(self):

@@ -24,7 +24,7 @@ def create_mission_blueprint(connect_db):
                 if current is None:
                     return {"status": "ERROR", "message": "현재 미션이 없습니다.", "data": None}, 404
 
-                mission_id, state, average_distance = current
+                mission_id, state, average_distance, _ = current
                 completed = state == "completed"
                 sensor_ids = [
                     sensor_id for (sensor_id,) in db.execute(
@@ -86,7 +86,7 @@ def create_mission_blueprint(connect_db):
                 if open_session is not None:
                     return {"status": "ERROR", "message": "기존 수집 세션을 먼저 종료해야 합니다.", "data": None}, 409
 
-                started_at = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+                started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
                 mission_id = insert_collecting_mission(db, client_id, started_at)
         except sqlite3.Error:
             current_app.logger.exception("Next mission creation failed")

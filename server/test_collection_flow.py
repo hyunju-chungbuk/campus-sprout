@@ -1,4 +1,5 @@
 from contextlib import closing
+from datetime import datetime, timedelta
 from io import BytesIO
 from itertools import combinations
 import json
@@ -69,7 +70,9 @@ class CollectionFlowTest(unittest.TestCase):
 
     def test_first_collection_through_completion_and_next_mission(self):
         best, longitudes = self.register_sensor_map()
-        session_id = self.assert_status(self.post("/collection/sessions"), 201)["sessionId"]
+        with patch("routes_collection.datetime") as clock:
+            clock.now.return_value = datetime.fromisoformat(NOW) - timedelta(seconds=1)
+            session_id = self.assert_status(self.post("/collection/sessions"), 201)["sessionId"]
         first = self.get_mission()
         self.assertEqual((first["state"], first["distinctCount"]), ("collecting", 0))
         self.assertEqual(self.rows(
@@ -157,12 +160,78 @@ class CollectionFlowTest(unittest.TestCase):
                 (NOW,),
             )
             db.execute("INSERT INTO nutrient_inventory VALUES ('client-a', 'advanced', 4)")
-        before = [self.rows("SELECT * FROM game_states"), self.rows("SELECT * FROM nutrient_inventory")]
+        before = self.rows("SELECT * FROM game_states")
         self.assert_status(self.post("/collection/sessions"), 201)
         self.assertEqual(self.get_mission()["distinctCount"], 0)
+        self.assertEqual(self.rows("SELECT * FROM game_states"), before)
         self.assertEqual(
-            [self.rows("SELECT * FROM game_states"), self.rows("SELECT * FROM nutrient_inventory")],
-            before,
+            self.rows("SELECT grade, quantity FROM nutrient_inventory ORDER BY grade"),
+            [("advanced", 4), ("basic", 0), ("premium", 0)],
+        )
+
+    def test_start_collection_creates_only_missing_game_state_and_inventory(self):
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute("INSERT INTO users VALUES ('client-a')")
+            db.execute("INSERT INTO nutrient_inventory VALUES ('client-a', 'premium', 2)")
+
+        self.assert_status(self.post("/collection/sessions"), 201)
+        self.assertEqual(
+            self.rows("SELECT growth, stage, temperature_state, co2_state, last_water_date FROM game_states"),
+            [(0, "sprout", "normal", "normal", None)],
+        )
+        self.assertEqual(
+            self.rows("SELECT grade, quantity FROM nutrient_inventory ORDER BY grade"),
+            [("advanced", 0), ("basic", 0), ("premium", 2)],
+        )
+
+    def test_map_changes_do_not_change_the_active_missions_coordinates(self):
+        best, longitudes = self.register_sensor_map()
+        with patch("routes_collection.datetime") as clock:
+            clock.now.return_value = datetime.fromisoformat(NOW)
+            session_id = self.assert_status(self.post("/collection/sessions"), 201)["sessionId"]
+        path = f"/collection/sessions/{session_id}/measurements"
+        readings = [
+            {"sensorId": sensor, "measuredAt": NOW, "temperatureC": 22, "co2Ppm": 700}
+            for sensor in SENSORS
+        ]
+        self.assert_status(self.post(path, body={
+            "batchId": "observations", "measurements": readings, "completion": None,
+        }), 200)
+        changed_sensor = best[0]
+        new_records = [
+            {"sensor": changed_sensor, "latitude": None, "longitude": None,
+             "time": "Mon Nov 30 14:10:00 2026", "mode": "direct"},
+            {"sensor": best[1], "latitude": 0, "longitude": 1,
+             "time": "Mon Nov 30 14:10:00 2026", "mode": "direct"},
+        ]
+
+        def listed_longitudes(client_id):
+            with patch("routes_collection.urlopen", return_value=BytesIO(json.dumps(new_records).encode())):
+                listed = self.assert_status(self.request("GET", "/sensors", client_id), 200)["sensors"]
+            return {sensor["sensorId"]: sensor["lon"] for sensor in listed}
+
+        self.assertEqual(listed_longitudes("client-b")[changed_sensor], None)
+        self.assertEqual(listed_longitudes("client-a"), longitudes)
+        init_db(self.database_path)
+        self.assertEqual(listed_longitudes("client-a"), longitudes)
+
+        average = fsum(
+            EARTH_RADIUS * radians(abs(longitudes[a] - longitudes[b]))
+            for a, b in combinations(best, 2)
+        ) / 10
+        completed = self.assert_status(self.post(path, body={
+            "batchId": "finish", "measurements": [],
+            "completion": {"sensorIds": list(best), "averageDistanceMeters": average},
+        }), 200)
+        self.assertAlmostEqual(completed["averageDistanceMeters"], average)
+        self.assertEqual(completed["reward"], {"grade": "basic", "quantity": 1})
+
+    def test_unregistered_coordinates_can_be_added_to_an_active_mission(self):
+        self.assert_status(self.post("/collection/sessions"), 201)
+        _, longitudes = self.register_sensor_map()
+        self.assertEqual(
+            self.rows("SELECT sensor_id, lon FROM mission_sensor_coordinates ORDER BY sensor_id"),
+            sorted(longitudes.items()),
         )
 
     def test_initialization_failure_rolls_back_user_session_and_state(self):

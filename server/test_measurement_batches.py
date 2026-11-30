@@ -102,6 +102,55 @@ class MeasurementBatchTest(unittest.TestCase):
         self.assertEqual(self.rows("SELECT sensor_id, accepted_order FROM mission_sensors"),
                          [("sensor 01", 1)])
 
+    def test_same_observation_is_rejected_across_batches_and_sessions_for_one_user(self):
+        reading = self.reading("sensor 01")
+        original = self.post("b1", [reading])
+        self.assertEqual(original.status_code, 200)
+        duplicate = self.reading("sensor 01", "2026-11-30T05:00:00.000000+00:00")
+        self.assert_error(self.post("b2", [duplicate]), 422)
+        self.assertEqual(self.post("b1", [reading]).get_json(), original.get_json())
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute("UPDATE collection_sessions SET state = 'closed', closed_at = started_at")
+            db.execute(
+                "INSERT INTO collection_sessions VALUES ('s2', 'client-a', 'collecting', ?, NULL)", (NOW,)
+            )
+
+        mixed = self.post("b3", [duplicate, self.reading("sensor 01", "2026-11-30T05:00:01Z")], session="s2")
+        self.assertEqual(mixed.status_code, 200)
+        data = mixed.get_json()["data"]
+        self.assertEqual((data["accepted"], data["rejected"], data["distinctCount"]), (1, 1, 1))
+        self.assertEqual(self.rows("SELECT session_id FROM measurements ORDER BY measurement_id"),
+                         [("s1",), ("s2",)])
+
+    def test_observation_must_be_at_or_after_the_mission_start(self):
+        mission_start = "2026-11-30T05:00:00.900000Z"
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute("UPDATE missions SET started_at = ?", (mission_start,))
+
+        response = self.post("b1", [
+            self.reading("sensor 01", "2026-11-30T05:00:00.899999Z"),
+            self.reading("sensor 02", mission_start),
+        ])
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()["data"]
+        self.assertEqual((data["accepted"], data["rejected"], data["distinctCount"]), (1, 1, 1))
+        self.assertEqual(self.rows("SELECT sensor_id, measured_at FROM measurements"), [("sensor 02", mission_start)])
+        self.assertEqual(self.rows("SELECT sensor_id FROM mission_sensors"), [("sensor 02",)])
+
+    def test_concurrent_batches_do_not_store_the_same_observation_twice(self):
+        ready = Barrier(2, timeout=5)
+        reading = self.reading("sensor 01")
+
+        def send(batch_id):
+            ready.wait()
+            return self.post(batch_id, [reading]).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            statuses = sorted(executor.map(send, ["b1", "b2"]))
+        self.assertEqual(statuses, [200, 422])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM measurements"), [(1,)])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM mission_sensors"), [(1,)])
+
     def test_retry_returns_original_progress_and_content_changes_conflict_after_close(self):
         first = self.post("b1", [self.reading("sensor 01")])
         self.assertEqual(first.status_code, 200)
@@ -137,7 +186,7 @@ class MeasurementBatchTest(unittest.TestCase):
         self.assertEqual(response.get_json()["data"]["distinctCount"], 5)
         self.assert_no_reward()
 
-    def test_completion_rejects_duplicates_missing_candidates_and_wrong_scores(self):
+    def test_completion_rejects_duplicates_ineligible_candidates_and_wrong_scores(self):
         self.assertEqual(self.post("b1", [self.reading(sensor) for sensor in SENSOR_IDS]).status_code, 200)
         best = self.completion()
         self.assert_error(self.post("not-max", completion=self.completion(SENSOR_IDS[:5])), 422)
@@ -148,8 +197,8 @@ class MeasurementBatchTest(unittest.TestCase):
             **best, "sensorIds": [SENSOR_IDS[0]] * 5,
         }), 422)
         with closing(connect_db(self.database_path)) as db, db:
-            db.execute("UPDATE sensors SET lat = NULL WHERE sensor_id = ?", (best["sensorIds"][0],))
-        self.assert_error(self.post("missing-coordinates", completion=best), 422)
+            db.execute("UPDATE sensors SET enabled = 0 WHERE sensor_id = ?", (best["sensorIds"][0],))
+        self.assert_error(self.post("disabled-candidate", completion=best), 422)
         self.assert_no_reward()
         self.assertEqual(self.rows("SELECT COUNT(*) FROM measurement_batches"), [(1,)])
 
@@ -178,6 +227,31 @@ class MeasurementBatchTest(unittest.TestCase):
         self.assertEqual(self.rows("SELECT COUNT(*) FROM measurements"), [(7,)])
         self.assertEqual(self.rows("SELECT grade, quantity FROM nutrient_inventory"), [("advanced", 3)])
         self.assertEqual(self.rows("SELECT COUNT(*) FROM rewards"), [(1,)])
+
+    def test_after_completion_additional_measurements_only_update_the_record(self):
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute(
+                """INSERT INTO game_states (client_id, growth, stage, temperature_state, co2_state)
+                   VALUES ('client-a', 42, 'growing', 'normal', 'normal')"""
+            )
+
+        selected = SENSOR_IDS[:5]
+        with patch("measurement_batches._utc_now", return_value=NOW):
+            finished = self.post("finish", [self.reading(sensor) for sensor in selected],
+                                 self.completion(selected))
+        self.assertEqual(finished.status_code, 200)
+        queries = ["SELECT * FROM game_states", "SELECT * FROM missions",
+                   "SELECT * FROM mission_sensors", "SELECT * FROM rewards", "SELECT * FROM nutrient_inventory"]
+        before = [self.rows(query) for query in queries]
+
+        later = "2026-11-30T05:10:00Z"
+        with patch("measurement_batches._utc_now", return_value=later):
+            recorded = self.post("late", [self.reading(SENSOR_IDS[5], later, temperatureC=35, co2Ppm=2100)])
+        self.assertEqual(recorded.status_code, 200)
+        data = recorded.get_json()["data"]
+        self.assertEqual((data["accepted"], data["distinctCount"], data["reward"]), (1, 5, None))
+        self.assertEqual(self.rows("SELECT sensor_id FROM measurements WHERE batch_id = 'late'"), [(SENSOR_IDS[5],)])
+        self.assertEqual([self.rows(query) for query in queries], before)
 
     def test_inventory_failure_rolls_back_completion_and_same_batch_measurements(self):
         with closing(connect_db(self.database_path)) as db, db:

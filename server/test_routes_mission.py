@@ -243,25 +243,49 @@ class CurrentMissionTest(unittest.TestCase):
     def test_api_03_counts_a_previous_sensor_in_the_new_mission(self):
         self.start("m-old", sensors=SENSORS[:5])
         self.finish("m-old", SENSORS[:5])
-        next_response = self.next_mission()
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute(
+                "INSERT INTO collection_sessions VALUES ('s-old', 'client-a', 'closed', ?, ?)",
+                (NOW, NOW),
+            )
+            db.execute("INSERT INTO measurement_batches VALUES ('s-old', 'old-batch', 1, 0, 'fixture', '{}')")
+            db.execute(
+                """INSERT INTO measurements (session_id, batch_id, sensor_id, measured_at, temperature_c, co2_ppm)
+                   VALUES ('s-old', 'old-batch', 'sensor 01', ?, 25.1, 710)""",
+                (NOW,),
+            )
+        next_start = "2026-11-30T05:00:00.100000Z"
+        session_start = "2026-11-30T05:00:00.200000Z"
+        with patch("routes_mission.datetime") as clock:
+            clock.now.return_value = datetime.fromisoformat(next_start)
+            next_response = self.next_mission()
         self.assertEqual(next_response.status_code, 201)
         mission_id = next_response.get_json()["data"]["missionId"]
 
         headers = {"X-Client-Id": "client-a"}
-        started = self.client.post("/api/v1/collection/sessions", headers=headers, json={})
+        with patch("routes_collection.datetime") as clock:
+            clock.now.return_value = datetime.fromisoformat(session_start)
+            started = self.client.post("/api/v1/collection/sessions", headers=headers, json={})
         self.assertEqual(started.status_code, 201)
         session_id = started.get_json()["data"]["sessionId"]
-        accepted = self.client.post(
-            f"/api/v1/collection/sessions/{session_id}/measurements",
-            headers=headers,
-            json={
-                "batchId": "new-batch",
-                "measurements": [{
-                    "sensorId": "sensor 01", "measuredAt": NOW, "temperatureC": 25.1, "co2Ppm": 710,
-                }],
-                "completion": None,
-            },
-        )
+
+        def post_reading(measured_at):
+            return self.client.post(
+                f"/api/v1/collection/sessions/{session_id}/measurements",
+                headers=headers,
+                json={
+                    "batchId": "new-batch",
+                    "measurements": [{
+                        "sensorId": "sensor 01", "measuredAt": measured_at, "temperatureC": 25.1, "co2Ppm": 710,
+                    }],
+                    "completion": None,
+                },
+            )
+
+        self.assert_api_error(post_reading(NOW), 422)
+        self.assert_api_error(post_reading(next_start), 422)
+        self.assertEqual(self.get_mission().get_json()["data"]["sensorIds"], [])
+        accepted = post_reading(session_start)
         self.assertEqual(accepted.status_code, 200)
         self.assertEqual(accepted.get_json()["data"]["missionId"], mission_id)
         self.assertEqual(accepted.get_json()["data"]["distinctCount"], 1)

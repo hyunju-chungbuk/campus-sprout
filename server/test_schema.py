@@ -56,7 +56,7 @@ class SchemaTest(unittest.TestCase):
             {
                 "users", "sensors", "collection_sessions", "measurement_batches",
                 "measurements", "missions", "mission_sensors", "rewards",
-                "game_states", "nutrient_inventory",
+                "game_states", "nutrient_inventory", "mission_sensor_coordinates",
             },
         )
         self.assertEqual(self.db.execute("PRAGMA foreign_keys").fetchone(), (1,))
@@ -85,13 +85,26 @@ class SchemaTest(unittest.TestCase):
         )
         self.db.commit()
 
+        self.db.execute("DROP TABLE mission_sensor_coordinates")
+        self.db.commit()
         init_db(self.database_path)
         with closing(connect_db(self.database_path, existing_only=True)) as reopened:
             self.assertEqual(reopened.execute("SELECT sensor_id FROM mission_sensors").fetchall(),
                              [("sensor 01",)])
             self.assertEqual(reopened.execute("SELECT co2_ppm FROM measurements").fetchall(), [(710,)])
-            self.assertEqual(reopened.execute("SELECT growth FROM game_states").fetchall(), [(42,)])
-            self.assertEqual(reopened.execute("SELECT quantity FROM nutrient_inventory").fetchall(), [(3,)])
+            self.assertEqual(reopened.execute(
+                "SELECT client_id, growth, stage FROM game_states ORDER BY client_id"
+            ).fetchall(), [("client-a", 42, "growing"), ("client-b", 0, "sprout")])
+            self.assertEqual(reopened.execute(
+                "SELECT client_id, grade, quantity FROM nutrient_inventory ORDER BY client_id, grade"
+            ).fetchall(), [
+                ("client-a", "advanced", 0), ("client-a", "basic", 3), ("client-a", "premium", 0),
+                ("client-b", "advanced", 0), ("client-b", "basic", 0), ("client-b", "premium", 0),
+            ])
+            self.assertEqual(reopened.execute(
+                "SELECT COUNT(*) FROM mission_sensor_coordinates WHERE mission_id = 'mission'"
+            ).fetchone(), (6,))
+            self.assertEqual(reopened.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_sensor_names_coordinates_and_flags(self):
         self.db.execute("INSERT INTO sensors (sensor_id, enabled) VALUES ('sensor 34', 1)")

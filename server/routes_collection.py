@@ -9,12 +9,17 @@ from uuid import uuid4
 
 from flask import Blueprint, current_app, request
 
+from game_state import ensure_game_state
 from measurement_batches import BatchError, parse_batch, submit_batch
-from mission_queries import find_current_mission, insert_collecting_mission
+from mission_queries import (
+    find_current_mission,
+    insert_collecting_mission,
+    pin_mission_coordinates,
+    read_sensor_catalog,
+)
 
 
 SENSOR_MAP_URL = "http://203.255.81.72:10021/sensor/api/map"
-INITIAL_PLANT_STAGE = "sprout"
 OPEN_SOURCE_NAMES = {
     "opensrc1": "sensor 07",
     "opensrc2": "sensor 15",
@@ -90,20 +95,25 @@ def create_collection_blueprint(connect_db):
 
     @collection.get("/sensors")
     def list_sensors():
-        if not request.headers.get("X-Client-Id", "").strip():
+        client_id = request.headers.get("X-Client-Id", "").strip()
+        if not client_id:
             return {"status": "ERROR", "message": "X-Client-Id 헤더가 필요합니다.", "data": None}, 400
 
         try:
             installations = _fetch_installations()
             with closing(connect_db(current_app.config["DATABASE_PATH"], existing_only=True)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
                 db.executemany(
                     """INSERT INTO sensors (sensor_id, lat, lon, enabled) VALUES (?, ?, ?, 1)
                        ON CONFLICT(sensor_id) DO UPDATE SET lat = excluded.lat, lon = excluded.lon""",
                     installations,
                 )
-                rows = db.execute(
-                    "SELECT sensor_id, lat, lon, enabled FROM sensors ORDER BY sensor_id"
-                ).fetchall()
+                current = find_current_mission(db, client_id)
+                mission_id = None
+                if current is not None and current[1] == "collecting":
+                    mission_id = current[0]
+                    pin_mission_coordinates(db, mission_id)
+                rows = read_sensor_catalog(db, mission_id)
         except (OSError, HTTPException, ValueError, sqlite3.Error):
             current_app.logger.exception("Sensor list lookup failed")
             return {"status": "ERROR", "message": "센서 목록을 조회하지 못했습니다.", "data": None}, 503
@@ -123,13 +133,13 @@ def create_collection_blueprint(connect_db):
             return {"status": "ERROR", "message": "본문은 빈 JSON 객체여야 합니다.", "data": None}, 400
 
         session_id = str(uuid4())
-        started_at = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
         try:
             with closing(connect_db(current_app.config["DATABASE_PATH"], existing_only=True)) as db, db:
-                registered = db.execute(
+                db.execute(
                     "INSERT INTO users (client_id) VALUES (?) ON CONFLICT(client_id) DO NOTHING",
                     (client_id,),
-                ).rowcount
+                )
+                started_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
                 created = db.execute(
                     """INSERT INTO collection_sessions (session_id, client_id, state, started_at)
                        VALUES (?, ?, 'collecting', ?)
@@ -139,19 +149,13 @@ def create_collection_blueprint(connect_db):
                 if not created:
                     return {"status": "ERROR", "message": "이미 수집 중인 세션이 있습니다.", "data": None}, 409
 
-                if registered:
-                    db.execute(
-                        """INSERT INTO game_states
-                           (client_id, growth, stage, temperature_state, co2_state)
-                           VALUES (?, 0, ?, 'normal', 'normal')""",
-                        (client_id, INITIAL_PLANT_STAGE),
-                    )
-                    db.executemany(
-                        "INSERT INTO nutrient_inventory (client_id, grade, quantity) VALUES (?, ?, 0)",
-                        [(client_id, grade) for grade in ("basic", "advanced", "premium")],
-                    )
-                if find_current_mission(db, client_id) is None:
-                    insert_collecting_mission(db, client_id, started_at)
+                ensure_game_state(db, client_id)
+                current = find_current_mission(db, client_id)
+                if current is None:
+                    mission_id = insert_collecting_mission(db, client_id, started_at)
+                    pin_mission_coordinates(db, mission_id)
+                elif current[1] == "collecting":
+                    pin_mission_coordinates(db, current[0])
         except sqlite3.Error:
             current_app.logger.exception("Collection session creation failed")
             return {"status": "ERROR", "message": "수집 세션을 생성하지 못했습니다.", "data": None}, 503
@@ -194,7 +198,7 @@ def create_collection_blueprint(connect_db):
             with closing(connect_db(current_app.config["DATABASE_PATH"], existing_only=True)) as db, db:
                 # Serialize closure with API-03 batch transactions.
                 db.execute("BEGIN IMMEDIATE")
-                closed_at = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+                closed_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
                 updated = db.execute(
                     """UPDATE collection_sessions SET state = 'closed', closed_at = ?
                        WHERE session_id = ? AND client_id = ? AND state = 'collecting'""",

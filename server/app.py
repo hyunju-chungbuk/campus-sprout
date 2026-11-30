@@ -4,6 +4,7 @@ import sqlite3
 
 from flask import Flask
 
+from game_state import ensure_game_state
 from routes_collection import create_collection_blueprint
 from routes_mission import create_mission_blueprint
 
@@ -23,9 +24,10 @@ def connect_db(database_path: Path, *, existing_only: bool = False) -> sqlite3.C
 
 
 def init_db(database_path: Path = DATABASE_PATH) -> None:
-    with closing(connect_db(database_path)) as connection:
+    with closing(connect_db(database_path)) as connection, connection:
         connection.execute("PRAGMA journal_mode = WAL")
         connection.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+        ensure_game_state(connection)
 
 
 app = Flask(__name__)
