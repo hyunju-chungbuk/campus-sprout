@@ -9,6 +9,8 @@ from uuid import uuid4
 
 from flask import Blueprint, current_app, request
 
+from measurement_batches import BatchError, parse_batch, submit_batch
+
 
 SENSOR_MAP_URL = "http://203.255.81.72:10021/sensor/api/map"
 OPEN_SOURCE_NAMES = {
@@ -144,5 +146,25 @@ def create_collection_blueprint(connect_db):
             "message": "성공",
             "data": {"sessionId": session_id, "state": "collecting"},
         }, 201
+
+    @collection.post("/collection/sessions/<session_id>/measurements")
+    def store_measurements(session_id):
+        client_id = request.headers.get("X-Client-Id", "").strip()
+        if not client_id:
+            return {"status": "ERROR", "message": "X-Client-Id 헤더가 필요합니다.", "data": None}, 400
+
+        try:
+            payload = request.get_json(silent=True)
+            batch_id, request_hash = parse_batch(payload)
+            with closing(connect_db(current_app.config["DATABASE_PATH"], existing_only=True)) as db, db:
+                db.execute("BEGIN IMMEDIATE")
+                response = submit_batch(db, client_id, session_id, batch_id, request_hash, payload)
+        except BatchError as error:
+            return {"status": "ERROR", "message": str(error), "data": None}, error.status_code
+        except sqlite3.Error:
+            current_app.logger.exception("Measurement batch storage failed")
+            return {"status": "ERROR", "message": "측정 배치를 저장하지 못했습니다.", "data": None}, 503
+
+        return response
 
     return collection

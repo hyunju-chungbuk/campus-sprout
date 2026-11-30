@@ -1,0 +1,214 @@
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from itertools import combinations
+from math import fsum, nextafter, radians
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Barrier
+import unittest
+from unittest.mock import patch
+
+from app import app, connect_db, init_db
+from measurement_batches import _grade
+
+
+NOW = "2026-11-30T05:00:00Z"
+SENSOR_IDS = [f"sensor {i:02d}" for i in range(1, 7)]
+
+
+class MeasurementBatchTest(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.database_path = Path(directory.name) / "measurements.db"
+        init_db(self.database_path)
+        config = patch.dict(app.config, {"DATABASE_PATH": self.database_path})
+        config.start()
+        self.addCleanup(config.stop)
+        self.coordinates = {sensor: i * 0.0002 for i, sensor in enumerate(SENSOR_IDS)}
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute("INSERT INTO users VALUES ('client-a')")
+            db.execute(
+                "INSERT INTO collection_sessions VALUES ('s1', 'client-a', 'collecting', ?, NULL)", (NOW,)
+            )
+            db.execute(
+                "INSERT INTO missions VALUES ('m1', 'client-a', 'collecting', NULL, ?, NULL)", (NOW,)
+            )
+            db.executemany(
+                "INSERT INTO sensors (sensor_id, lat, lon, enabled) VALUES (?, 0, ?, 1)",
+                self.coordinates.items(),
+            )
+
+    def rows(self, query):
+        with closing(connect_db(self.database_path, existing_only=True)) as db:
+            return db.execute(query).fetchall()
+
+    def post(self, batch, rows=(), completion=None, *, client="client-a", session="s1"):
+        return app.test_client().post(
+            f"/api/v1/collection/sessions/{session}/measurements",
+            headers={"X-Client-Id": client},
+            json={"batchId": batch, "measurements": list(rows), "completion": completion},
+        )
+
+    def reading(self, sensor, timestamp=NOW, **fields):
+        return {
+            "sensorId": sensor, "measuredAt": timestamp, "temperatureC": 25.1, "co2Ppm": 710,
+            **fields,
+        }
+
+    def distance(self, sensors):
+        # These fixtures are on the equator; arc length is longitude delta times radius.
+        return fsum(
+            6_371_008.8 * radians(abs(self.coordinates[a] - self.coordinates[b]))
+            for a, b in combinations(sensors, 2)
+        ) / 10
+
+    def completion(self, sensors=None):
+        if sensors is None:
+            sensors = max(combinations(SENSOR_IDS, 5), key=self.distance)
+        return {"sensorIds": list(sensors), "averageDistanceMeters": self.distance(sensors)}
+
+    def assert_error(self, response, status):
+        self.assertEqual(response.status_code, status)
+        self.assertEqual(set(response.get_json()), {"status", "message", "data"})
+        self.assertEqual(response.get_json()["status"], "ERROR")
+        self.assertIsNone(response.get_json()["data"])
+
+    def assert_no_reward(self):
+        self.assertEqual(self.rows("SELECT * FROM rewards"), [])
+        self.assertEqual(self.rows("SELECT * FROM nutrient_inventory"), [])
+        self.assertEqual(self.rows("SELECT state FROM missions"), [("collecting",)])
+
+    def test_valid_measurements_are_saved_and_candidates_are_unique(self):
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute("UPDATE sensors SET lon = NULL WHERE sensor_id = 'sensor 02'")
+        first = self.reading("sensor 01", rssi=-65)
+        response = self.post("b1", [
+            first, self.reading("sensor 01", "2026-11-30T05:00:00+00:00"),
+            self.reading("sensor 02"), self.reading("sensor 03", co2Ppm=-1),
+            self.reading("sensor 04", "2026-11-31T05:00:00Z"),
+            self.reading("sensor 05", temperatureC=True),
+        ])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["data"], {
+            "accepted": 2, "rejected": 4, "missionId": "m1", "distinctCount": 1,
+            "goal": 5, "reward": None,
+        })
+        self.assertEqual(self.rows("SELECT sensor_id, measured_at, rssi FROM measurements ORDER BY sensor_id"),
+                         [("sensor 01", NOW, -65), ("sensor 02", NOW, None)])
+        followup = self.post("b2", [self.reading("sensor 01", "2026-11-30T05:00:01Z")])
+        self.assertEqual(followup.get_json()["data"]["distinctCount"], 1)
+        self.assertEqual(self.rows("SELECT sensor_id, accepted_order FROM mission_sensors"),
+                         [("sensor 01", 1)])
+
+    def test_retry_returns_original_progress_and_content_changes_conflict_after_close(self):
+        first = self.post("b1", [self.reading("sensor 01")])
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(self.post("b2", [self.reading("sensor 02")]).status_code, 200)
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute("UPDATE collection_sessions SET state = 'closed', closed_at = started_at")
+        replay = self.post("b1", [self.reading("sensor 01")])
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.get_json(), first.get_json())
+        self.assert_error(self.post("b1", [self.reading("sensor 02")]), 409)
+        self.assert_error(self.post("b3", [self.reading("sensor 01")]), 409)
+        self.assert_error(self.post("b1", [self.reading("sensor 01")], client="other"), 404)
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM measurements"), [(2,)])
+
+    def test_invalid_request_session_and_sensor_and_no_implicit_mission(self):
+        headers = {"X-Client-Id": "client-a"}
+        path = "/api/v1/collection/sessions/s1/measurements"
+        self.assert_error(app.test_client().post(path, headers=headers, json={"batchId": "b"}), 400)
+        self.assert_error(self.post("b0", client=" "), 400)
+        self.assert_error(self.post("b0", session="unknown"), 404)
+        self.assert_error(self.post("b0", [self.reading("sensor 97")]), 404)
+        self.assert_error(self.post("b0", [self.reading("sensor 01", co2Ppm=-1)]), 422)
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute("DELETE FROM missions")
+        self.assert_error(self.post("b0", [self.reading("sensor 01")]), 409)
+        self.assertEqual(self.rows("SELECT * FROM measurement_batches"), [])
+        self.assertEqual(self.rows("SELECT * FROM missions"), [])
+        self.assertEqual(self.rows("SELECT * FROM game_states"), [])
+
+    def test_five_readings_do_not_complete_or_grant_reward(self):
+        response = self.post("readings", [self.reading(sensor) for sensor in SENSOR_IDS[:5]])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["data"]["distinctCount"], 5)
+        self.assert_no_reward()
+
+    def test_completion_rejects_duplicates_missing_candidates_and_wrong_scores(self):
+        self.assertEqual(self.post("b1", [self.reading(sensor) for sensor in SENSOR_IDS]).status_code, 200)
+        best = self.completion()
+        self.assert_error(self.post("not-max", completion=self.completion(SENSOR_IDS[:5])), 422)
+        self.assert_error(self.post("wrong-distance", completion={
+            **best, "averageDistanceMeters": best["averageDistanceMeters"] + 1,
+        }), 422)
+        self.assert_error(self.post("duplicate", completion={
+            **best, "sensorIds": [SENSOR_IDS[0]] * 5,
+        }), 422)
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute("UPDATE sensors SET lat = NULL WHERE sensor_id = ?", (best["sensorIds"][0],))
+        self.assert_error(self.post("missing-coordinates", completion=best), 422)
+        self.assert_no_reward()
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM measurement_batches"), [(1,)])
+
+    def test_completion_stores_server_score_and_awards_exactly_once(self):
+        best = self.completion()
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute("INSERT INTO nutrient_inventory VALUES ('client-a', 'advanced', 2)")
+        response = self.post("finish", [self.reading(sensor) for sensor in SENSOR_IDS], best)
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()["data"]
+        self.assertEqual(set(data), {
+            "missionId", "sensorIds", "distinctCount", "goal", "state", "averageDistanceMeters", "reward",
+        })
+        self.assertEqual(data["state"], "completed")
+        self.assertEqual(data["sensorIds"], best["sensorIds"])
+        self.assertAlmostEqual(data["averageDistanceMeters"], best["averageDistanceMeters"], places=8)
+        self.assertEqual(data["reward"], {"grade": "advanced", "quantity": 1})
+        self.assertEqual(self.rows("SELECT sensor_id FROM mission_sensors WHERE selected = 1 ORDER BY sensor_id"),
+                         [(sensor,) for sensor in best["sensorIds"]])
+        repeated = self.post("finish", [self.reading(sensor) for sensor in SENSOR_IDS], best)
+        self.assertEqual(repeated.get_json(), response.get_json())
+        self.assert_error(self.post("finish-again", completion=best), 409)
+        late = self.post("late", [self.reading("sensor 01", "2026-11-30T05:00:01Z")])
+        self.assertEqual(late.status_code, 200)
+        self.assertIsNone(late.get_json()["data"]["reward"])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM measurements"), [(7,)])
+        self.assertEqual(self.rows("SELECT grade, quantity FROM nutrient_inventory"), [("advanced", 3)])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM rewards"), [(1,)])
+
+    def test_inventory_failure_rolls_back_completion_and_same_batch_measurements(self):
+        with closing(connect_db(self.database_path)) as db, db:
+            db.executescript(
+                """CREATE TRIGGER fail_inventory BEFORE INSERT ON nutrient_inventory
+                   BEGIN SELECT RAISE(ABORT, 'test failure'); END;"""
+            )
+        with self.assertLogs(app.logger):
+            response = self.post("finish", [self.reading(sensor) for sensor in SENSOR_IDS], self.completion())
+        self.assert_error(response, 503)
+        self.assert_no_reward()
+        self.assertEqual(self.rows("SELECT * FROM mission_sensors"), [])
+        self.assertEqual(self.rows("SELECT * FROM measurements"), [])
+        self.assertEqual(self.rows("SELECT * FROM measurement_batches"), [])
+
+    def test_concurrent_completions_only_grant_one_reward(self):
+        self.assertEqual(self.post("b1", [self.reading(sensor) for sensor in SENSOR_IDS]).status_code, 200)
+        ready = Barrier(2, timeout=5)
+        completion = self.completion()
+
+        def complete(batch_id):
+            ready.wait()
+            return self.post(batch_id, completion=completion).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            statuses = sorted(executor.map(complete, ["finish-1", "finish-2"]))
+        self.assertEqual(statuses, [200, 409])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM rewards"), [(1,)])
+        self.assertEqual(self.rows("SELECT SUM(quantity) FROM nutrient_inventory"), [(1,)])
+
+    def test_gradings_at_exact_thresholds(self):
+        self.assertEqual(_grade(nextafter(50, 0)), "basic")
+        self.assertEqual(_grade(50), "advanced")
+        self.assertEqual(_grade(nextafter(100, 0)), "advanced")
+        self.assertEqual(_grade(100), "premium")
