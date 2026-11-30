@@ -31,6 +31,12 @@
         android:accessibilityLiveRegion="polite"
         android:text="@string/visit_idle" />
 
+    <Button
+        android:id="@+id/distancePreviewButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="@string/distance_preview_title" />
+
     <TextView
         android:id="@+id/statusText"
         android:layout_width="match_parent"

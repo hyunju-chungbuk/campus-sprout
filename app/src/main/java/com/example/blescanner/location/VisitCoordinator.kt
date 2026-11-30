@@ -24,7 +24,7 @@ class VisitCoordinator(
     private val onStatus: (VisitStatus) -> Unit,
     private val settings: MatchSettings = MatchSettings()
 ) {
-    private val pending = mutableMapOf<String, SensorObservation>()
+    private val pending = mutableMapOf<BleSensorIdentity, SensorObservation>()
     private val fixes = mutableListOf<LocationFix>()
     private var active = false
     private var generation = 0L
@@ -67,19 +67,19 @@ class VisitCoordinator(
 
     fun observe(observation: SensorObservation) {
         val now = nowNanos()
-        if (!active || observation.sensorId.isBlank() ||
+        if (!active || observation.sensor.name.isBlank() ||
             observation.elapsedNanos !in startedAt..now ||
             now - observation.elapsedNanos > settings.maxSkewNanos
         ) return
 
         expire(now)
         if (!recordMatch(observation)) {
-            val previous = pending[observation.sensorId]
+            val previous = pending[observation.sensor]
             if (previous == null || observation.elapsedNanos > previous.elapsedNanos) {
-                pending[observation.sensorId] = observation
+                pending[observation.sensor] = observation
             }
         } else {
-            pending.remove(observation.sensorId)
+            pending.remove(observation.sensor)
         }
     }
 

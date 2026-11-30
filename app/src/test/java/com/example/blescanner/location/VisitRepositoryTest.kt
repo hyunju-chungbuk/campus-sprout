@@ -16,5 +16,5 @@ class VisitRepositoryTest {
     }
 
     private fun visit(time: Long) =
-        SensorVisit(SensorObservation("fixture", time), LocationFix(Coordinates(0.0, 0.0), 1f, time))
+        SensorVisit(SensorObservation(BleSensorIdentity("fixture"), time), LocationFix(Coordinates(0.0, 0.0), 1f, time))
 }

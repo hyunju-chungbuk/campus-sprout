@@ -10,9 +10,12 @@ import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelUuid
 import android.provider.Settings
 import android.util.Log
+import com.example.blescanner.location.BleSensorIdentity
 import com.example.blescanner.location.SensorObservation
+import com.example.blescanner.location.VisitSensorProtocol
 
 class SensorBleClient(private val context: Context) {
 
@@ -36,6 +39,7 @@ class SensorBleClient(private val context: Context) {
     var onScanFailed: (() -> Unit)? = null
 
     private val httpClient = HttpApiClient()
+    private val visitServiceUuid = ParcelUuid.fromString(VisitSensorProtocol.SERVICE_UUID)
 
     private val androidId: String by lazy {
         Settings.Secure.getString(
@@ -88,52 +92,39 @@ class SensorBleClient(private val context: Context) {
                 val scanResult = result ?: return
                 val device = scanResult.device ?: return
 
-                /*
-                 * 5주차:
-                 * ServiceData에서 13-byte payload 추출
-                 */
-                val payload =
-                    extractSensorPayload(scanResult)
-                        ?: return
+                val scanRecord = scanResult.scanRecord ?: return
+                val visitPayload = scanRecord.getServiceData(visitServiceUuid)
+                val payload = extractSensorPayload(scanResult)
+                if (visitPayload == null && payload == null) return
 
-                if (payload.size != 13) {
-                    Log.w(
-                        "SensorBleClient",
-                        "Ignored packet: ${payload.size} bytes (expected 13)"
+                val macAddress = device.address ?: "00:00:00:00:00:00"
+                val deviceName = try {
+                    device.name
+                } catch (_: SecurityException) {
+                    null
+                }
+
+                val officialName = VisitSensorProtocol.officialNameForVisit(
+                    scanRecord.deviceName ?: deviceName,
+                    visitPayload
+                )
+                if (officialName != null) {
+                    val observedSensor = BleSensorIdentity(
+                        officialName,
+                        macAddress.takeUnless { it == "00:00:00:00:00:00" }
                     )
-                    return
+                    onObservation?.invoke(SensorObservation(observedSensor, scanResult.timestampNanos))
                 }
 
-                val macAddress =
-                    device.address
-                        ?: "00:00:00:00:00:00"
+                if (deviceName != "Opensrc_team7" || payload == null) return
 
-                val deviceName =
-                    try {
-                        device.name ?: "Unknown Sensor"
-                    } catch (_: SecurityException) {
-                        "Unknown Sensor"
-                    }
-
-                //BLE local name 설정시 필터링 변경 요망
-
-                if (deviceName != "Opensrc_team7") {
-                    return
-                }
-
-                val sensorData =
-                    SensorDataParser.parse(
-                        bytes = payload,
-                        sender = androidId,
-                        sensorName = deviceName,
-                        macAddress = macAddress,
-                        teamKey = teamKey
-                    ) ?: return
-
-                // The observed address is provisional until a stable sensor ID is available.
-                if (macAddress != "00:00:00:00:00:00") {
-                    onObservation?.invoke(SensorObservation(macAddress, scanResult.timestampNanos))
-                }
+                val sensorData = SensorDataParser.parse(
+                    bytes = payload,
+                    sender = androidId,
+                    sensorName = deviceName,
+                    macAddress = macAddress,
+                    teamKey = teamKey
+                ) ?: return
 
                 /*
                  * 화면 확인용.

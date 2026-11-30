@@ -1,6 +1,8 @@
 package com.example.blescanner.location
 
-data class SensorObservation(val sensorId: String, val elapsedNanos: Long)
+data class BleSensorIdentity(val name: String, val macAddress: String? = null)
+
+data class SensorObservation(val sensor: BleSensorIdentity, val elapsedNanos: Long)
 
 data class SensorVisit(val observation: SensorObservation, val location: LocationFix)
 
@@ -10,17 +12,17 @@ interface VisitRepository {
 }
 
 class InMemoryVisitRepository : VisitRepository {
-    private val visits = mutableMapOf<String, SensorVisit>()
+    private val visits = mutableMapOf<BleSensorIdentity, SensorVisit>()
 
     @Synchronized
     override fun record(visit: SensorVisit): Boolean {
         val observation = visit.observation
-        val existing = visits[observation.sensorId]
-        // Keep the latest matched observation per sensor for the distance preview.
+        val existing = visits[observation.sensor]
+        // Keep the latest match per BLE identity until the official name can be resolved.
         if (existing != null && observation.elapsedNanos <= existing.observation.elapsedNanos) {
             return false
         }
-        visits[observation.sensorId] = visit
+        visits[observation.sensor] = visit
         return true
     }
 

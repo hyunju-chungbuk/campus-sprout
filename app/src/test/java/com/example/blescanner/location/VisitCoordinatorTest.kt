@@ -24,7 +24,7 @@ class VisitCoordinatorTest {
         observe("fixture-a")
         observe("fixture-b")
         assertEquals(2, repository.snapshot().size)
-        assertEquals(104L, repository.snapshot().first { it.observation.sensorId == "fixture-a" }
+        assertEquals(104L, repository.snapshot().first { it.observation.sensor.name == "fixture-a" }
             .observation.elapsedNanos)
     }
 
@@ -33,7 +33,7 @@ class VisitCoordinatorTest {
         now = 108
         source.emit(fix(108))
         source.emit(fix(102))
-        coordinator.observe(SensorObservation("fixture-a", 107))
+        coordinator.observe(SensorObservation(BleSensorIdentity("fixture-a"), 107))
         assertEquals(108L, repository.snapshot().single().location.elapsedNanos)
     }
 
@@ -98,7 +98,7 @@ class VisitCoordinatorTest {
         observe("fixture-a")
         now = 109
         observe("fixture-a")
-        coordinator.observe(SensorObservation("fixture-a", 106))
+        coordinator.observe(SensorObservation(BleSensorIdentity("fixture-a"), 106))
         now = 115
         source.emit(fix(114))
         assertEquals(109L, repository.snapshot().single().observation.elapsedNanos)
@@ -115,7 +115,7 @@ class VisitCoordinatorTest {
         val second = fix(108).copy(coordinates = Coordinates(0.001, 0.001))
         source.emit(first, second)
 
-        val visits = repository.snapshot().associateBy { it.observation.sensorId }
+        val visits = repository.snapshot().associateBy { it.observation.sensor.name }
         assertEquals(first, visits.getValue("fixture-a").location)
         assertEquals(second, visits.getValue("fixture-b").location)
     }
@@ -144,7 +144,7 @@ class VisitCoordinatorTest {
         coordinator.stop()
         now = 110
         coordinator.start()
-        coordinator.observe(SensorObservation("fixture-a", 109))
+        coordinator.observe(SensorObservation(BleSensorIdentity("fixture-a"), 109))
         source.emit()
         now = 121
         assertTrue(coordinator.tick())
@@ -161,7 +161,7 @@ class VisitCoordinatorTest {
         assertEquals(1, repository.snapshot().size)
     }
 
-    private fun observe(id: String) = coordinator.observe(SensorObservation(id, now))
+    private fun observe(id: String) = coordinator.observe(SensorObservation(BleSensorIdentity(id), now))
 
     private fun fix(time: Long, accuracy: Float? = 5f) =
         LocationFix(Coordinates(0.0, 0.0), accuracy, time)

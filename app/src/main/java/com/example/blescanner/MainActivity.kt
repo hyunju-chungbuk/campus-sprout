@@ -22,10 +22,16 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.edit
 import androidx.core.location.LocationManagerCompat
 import com.example.blescanner.location.CollectionPermissions
+import com.example.blescanner.location.FiveSensorResult
+import com.example.blescanner.location.FiveSensorSelector
 import com.example.blescanner.location.FusedLocationSource
 import com.example.blescanner.location.InMemoryVisitRepository
+import com.example.blescanner.location.NutrientGrade
+import com.example.blescanner.location.PublicSensorMapClient
+import com.example.blescanner.location.SensorInstallationCatalog
 import com.example.blescanner.location.VisitCoordinator
 import com.example.blescanner.location.VisitStatus
+import okhttp3.Call
 import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
@@ -36,6 +42,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var testHttpButton: Button
     private lateinit var startButton: Button
     private lateinit var stopButton: Button
+
+    private lateinit var distancePreviewButton: Button
+    private val sensorMapClient by lazy { PublicSensorMapClient() }
+    private var distancePreviewCall: Call? = null
+    private var distancePreviewGeneration = 0L
 
     private lateinit var visitStatusText: TextView
     private lateinit var visits: VisitCoordinator
@@ -77,6 +88,9 @@ class MainActivity : AppCompatActivity() {
 
         sensorBleClient =
             SensorBleClient(applicationContext)
+
+        distancePreviewButton = findViewById(R.id.distancePreviewButton)
+        distancePreviewButton.setOnClickListener { previewSensorDistances() }
 
         visitStatusText = findViewById(R.id.visitStatusText)
         visits = VisitCoordinator(
@@ -265,6 +279,71 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun previewSensorDistances() {
+        val recordedVisits = visitRepository.snapshot()
+        if (recordedVisits.isEmpty()) {
+            showDistancePreview(getString(R.string.distance_no_visits))
+            return
+        }
+
+        val generation = ++distancePreviewGeneration
+        distancePreviewButton.isEnabled = false
+        distancePreviewCall = sensorMapClient.fetch { result ->
+            val message = result.fold(
+                onSuccess = { formatDistancePreview(it.resolveVisits(recordedVisits)) },
+                onFailure = { getString(R.string.distance_map_unavailable) }
+            )
+            runOnUiThread {
+                if (generation != distancePreviewGeneration || isFinishing || isDestroyed) {
+                    return@runOnUiThread
+                }
+                distancePreviewCall = null
+                distancePreviewButton.isEnabled = true
+                showDistancePreview(message)
+            }
+        }
+    }
+
+    private fun formatDistancePreview(candidates: SensorInstallationCatalog.VisitCandidates): String {
+        val preview = when (val best = FiveSensorSelector.select(candidates.coordinatesByName)) {
+            is FiveSensorResult.InsufficientSensors ->
+                getString(R.string.distance_not_enough_sensors, best.count)
+            is FiveSensorResult.Selection -> {
+                val assessment = best.assess()
+                val grade = when (assessment.grade) {
+                    NutrientGrade.STANDARD -> R.string.nutrient_standard
+                    NutrientGrade.ADVANCED -> R.string.nutrient_advanced
+                    NutrientGrade.PREMIUM -> R.string.nutrient_premium
+                }
+                getString(
+                    R.string.distance_preview_result,
+                    best.sensorNames.joinToString(", "),
+                    assessment.totalDistanceMeters,
+                    assessment.averageDistanceMeters,
+                    getString(grade),
+                    assessment.grade.growthPoints
+                )
+            }
+        }
+        return if (candidates.missingCoordinates.isEmpty() && candidates.unresolvedSensors.isEmpty()) {
+            preview
+        } else {
+            preview + "\n\n" + getString(
+                R.string.distance_excluded_sensors,
+                candidates.missingCoordinates.size,
+                candidates.unresolvedSensors.size
+            )
+        }
+    }
+
+    private fun showDistancePreview(message: String) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.distance_preview_title)
+            .setMessage(message)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+    }
+
     private fun startCollection() {
         if (!hasScanPermission()) return
         try {
@@ -413,6 +492,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onStop() {
+        distancePreviewGeneration++
+        distancePreviewCall?.cancel()
+        distancePreviewCall = null
+        distancePreviewButton.isEnabled = true
         val wasScanning = sensorBleClient.isScanning
         stopCollection()
         if (wasScanning) statusText.setText(R.string.scan_ready)

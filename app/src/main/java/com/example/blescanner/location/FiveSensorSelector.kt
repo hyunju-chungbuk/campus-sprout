@@ -2,36 +2,25 @@ package com.example.blescanner.location
 
 sealed interface FiveSensorResult {
     data class InsufficientSensors(val count: Int) : FiveSensorResult
-    data class Selection(val sensorIds: List<String>, val distanceMeters: Double) : FiveSensorResult
+    data class Selection(val sensorNames: List<String>, val distanceMeters: Double) : FiveSensorResult {
+        fun assess(): SensorDistanceAssessment =
+            SensorDistanceAssessment.fromTotalDistance(distanceMeters)
+    }
 }
 
 object FiveSensorSelector {
-    private const val SELECTION_SIZE = 5
+    private const val SELECTION_SIZE = SensorDistanceAssessment.SENSOR_COUNT
 
-    fun select(visits: List<SensorVisit>): FiveSensorResult {
-        // Use the latest matched observation for each sensor. Break duplicate-time ties
-        // consistently even when a caller supplies records from another repository.
-        val order = compareBy<SensorVisit> { it.observation.elapsedNanos }
-            .thenBy { it.location.coordinates.latitude }
-            .thenBy { it.location.coordinates.longitude }
-        val latestBySensor = mutableMapOf<String, SensorVisit>()
-        for (visit in visits) {
-            val sensorId = visit.observation.sensorId
-            if (sensorId.isBlank()) continue
-            val previous = latestBySensor[sensorId]
-            if (previous == null || order.compare(visit, previous) > 0) {
-                latestBySensor[sensorId] = visit
-            }
-        }
-        val candidates = latestBySensor.toSortedMap().values.toList()
+    fun select(coordinatesByName: Map<String, Coordinates>): FiveSensorResult {
+        val candidates = coordinatesByName.toSortedMap().entries.filter { it.key.isNotBlank() }
         val count = candidates.size
         if (count < SELECTION_SIZE) return FiveSensorResult.InsufficientSensors(count)
 
         val distances = Array(count) { index ->
             DoubleArray(index) { previous ->
                 GeoDistance.meters(
-                    candidates[index].location.coordinates,
-                    candidates[previous].location.coordinates
+                    candidates[index].value,
+                    candidates[previous].value
                 )
             }
         }
@@ -58,7 +47,7 @@ object FiveSensorSelector {
 
         search(0, 0, 0.0)
         return FiveSensorResult.Selection(
-            best.map { candidates[it].observation.sensorId },
+            best.map { candidates[it].key },
             bestScore
         )
     }
