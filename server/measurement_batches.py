@@ -5,6 +5,7 @@ import json
 from math import asin, cos, fsum, isclose, pi, radians, sin, sqrt
 import re
 
+from environment import refresh_environment
 from mission_queries import GOAL, find_current_mission
 
 
@@ -244,4 +245,6 @@ def submit_batch(db, client_id, session_id, batch_id, request_hash, payload):
            VALUES (?, ?, ?, ?, ?, ?, ?)""",
         [(session_id, batch_id, *reading) for reading in readings],
     )
+    if readings:
+        refresh_environment(db, client_id, session_id, now)
     return response
