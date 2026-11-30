@@ -1,0 +1,112 @@
+from contextlib import closing
+from datetime import datetime
+from http.client import HTTPException
+import json
+import re
+import sqlite3
+from urllib.request import Request, urlopen
+
+from flask import Blueprint, current_app, request
+
+
+SENSOR_MAP_URL = "http://203.255.81.72:10021/sensor/api/map"
+OPEN_SOURCE_NAMES = {
+    "opensrc1": "sensor 07",
+    "opensrc2": "sensor 15",
+    "opensrc3": "sensor 31",
+    "opensrc4": "sensor 32",
+    "opensrc5": "sensor 33",
+}
+
+
+def _official_name(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    name = value.strip().lower()
+    if name in OPEN_SOURCE_NAMES:
+        return OPEN_SOURCE_NAMES[name]
+    match = re.fullmatch(r"sensor\s+([0-9]{1,2})", name)
+    if match is None:
+        return None
+    number = int(match[1])
+    return f"sensor {number:02d}" if 1 <= number <= 34 else None
+
+
+def _installation_coordinates(row: dict) -> tuple[float | None, float | None]:
+    lat, lon = row.get("latitude"), row.get("longitude")
+    if (
+        type(lat) not in (int, float)
+        or type(lon) not in (int, float)
+        or not (-90 <= lat <= 90 and -180 <= lon <= 180)
+    ):
+        return None, None
+    return float(lat), float(lon)
+
+
+def _latest_installations(records: object) -> list[tuple[str, float | None, float | None]]:
+    if not isinstance(records, list):
+        raise ValueError("Sensor map must be a JSON array")
+
+    latest = {}
+    for row in records:
+        if not isinstance(row, dict) or row.get("mode") not in ("direct", "mobile"):
+            continue
+        sensor_id = _official_name(row.get("sensor"))
+        timestamp = row.get("time")
+        if sensor_id is None or not isinstance(timestamp, str):
+            continue
+        try:
+            # The public map uses English ctime strings. All rows are in KST.
+            observed_at = datetime.strptime(timestamp, "%a %b %d %H:%M:%S %Y")
+        except ValueError:
+            continue
+
+        coordinates = _installation_coordinates(row)
+        previous = latest.get(sensor_id)
+        if previous is None or observed_at > previous[0]:
+            latest[sensor_id] = observed_at, coordinates
+        elif observed_at == previous[0] and coordinates != previous[1]:
+            # Conflicting coordinates at the same time have no unambiguous installation.
+            latest[sensor_id] = observed_at, (None, None)
+
+    if records and not latest:
+        raise ValueError("Sensor map contains no records with a recognized name and time")
+    return [(sensor_id, *coordinates) for sensor_id, (_, coordinates) in latest.items()]
+
+
+def _fetch_installations() -> list[tuple[str, float | None, float | None]]:
+    upstream_request = Request(SENSOR_MAP_URL, method="GET")
+    with urlopen(upstream_request, timeout=5) as response:
+        return _latest_installations(json.load(response))
+
+
+def create_collection_blueprint(connect_db):
+    collection = Blueprint("collection", __name__, url_prefix="/api/v1")
+
+    @collection.get("/sensors")
+    def list_sensors():
+        if not request.headers.get("X-Client-Id", "").strip():
+            return {"status": "ERROR", "message": "X-Client-Id 헤더가 필요합니다.", "data": None}, 400
+
+        try:
+            installations = _fetch_installations()
+            with closing(connect_db(current_app.config["DATABASE_PATH"], existing_only=True)) as db, db:
+                db.executemany(
+                    """INSERT INTO sensors (sensor_id, lat, lon, enabled) VALUES (?, ?, ?, 1)
+                       ON CONFLICT(sensor_id) DO UPDATE SET lat = excluded.lat, lon = excluded.lon""",
+                    installations,
+                )
+                rows = db.execute(
+                    "SELECT sensor_id, lat, lon, enabled FROM sensors ORDER BY sensor_id"
+                ).fetchall()
+        except (OSError, HTTPException, ValueError, sqlite3.Error):
+            current_app.logger.exception("Sensor list lookup failed")
+            return {"status": "ERROR", "message": "센서 목록을 조회하지 못했습니다.", "data": None}, 503
+
+        sensors = [
+            {"sensorId": sensor_id, "lat": lat, "lon": lon, "enabled": bool(enabled)}
+            for sensor_id, lat, lon, enabled in rows
+        ]
+        return {"status": "OK", "message": "성공", "data": {"sensors": sensors}}
+
+    return collection

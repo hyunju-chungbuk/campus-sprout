@@ -4,6 +4,8 @@ import sqlite3
 
 from flask import Flask
 
+from routes_collection import create_collection_blueprint
+
 
 SERVER_DIR = Path(__file__).resolve().parent
 DATABASE_PATH = SERVER_DIR / "game.db"
@@ -28,6 +30,7 @@ def init_db(database_path: Path = DATABASE_PATH) -> None:
 app = Flask(__name__)
 app.config["DATABASE_PATH"] = DATABASE_PATH
 init_db(app.config["DATABASE_PATH"])
+app.register_blueprint(create_collection_blueprint(connect_db))
 
 
 @app.get("/health")
