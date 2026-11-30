@@ -58,6 +58,18 @@ class GameStateLogicTest(unittest.TestCase):
             water_plant(self.db, "client-a", today="2026-11-30")
         self.assertEqual(error.exception.status_code, 409)
 
+    def test_inconsistent_stage_at_79_is_reconciled_without_flowering(self):
+        self.set_growth(79, stage="flowering")
+        result = water_plant(self.db, "client-a", today="2026-11-30")
+        self.assertEqual(result, {"growth": 79, "stage": "growing", "waterAvailable": False})
+        self.assertEqual(self.state(), (79, "growing", "2026-11-30"))
+
+    def test_inconsistent_stage_at_80_is_reconciled_without_decreasing_growth(self):
+        self.set_growth(80, stage="growing")
+        result = water_plant(self.db, "client-a", today="2026-11-30")
+        self.assertEqual(result, {"growth": 81, "stage": "flowering", "waterAvailable": False})
+        self.assertEqual(self.state(), (81, "flowering", "2026-11-30"))
+
     def test_water_resets_on_new_date_and_advances_sprout_to_growing(self):
         self.set_growth(29, watered="2026-11-29")
         result = water_plant(self.db, "client-a", today="2026-11-30")
@@ -67,6 +79,14 @@ class GameStateLogicTest(unittest.TestCase):
         self.set_growth(100, "flowering")
         result = water_plant(self.db, "client-a", today="2026-11-30")
         self.assertEqual(result, {"growth": 100, "stage": "flowering", "waterAvailable": False})
+
+    def test_invalid_growth_is_rejected_without_decreasing_or_watering(self):
+        self.set_growth(101, stage="flowering")
+        before = self.state()
+        with self.assertRaises(GameStateError) as error:
+            water_plant(self.db, "client-a", today="2026-11-30")
+        self.assertEqual(error.exception.status_code, 503)
+        self.assertEqual(self.state(), before)
 
     def test_each_nutrient_consumes_one_and_applies_growth(self):
         for grade, increment in (("basic", 10), ("advanced", 20), ("premium", 30)):

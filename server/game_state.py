@@ -61,11 +61,19 @@ def _get_plant(db, client_id):
 def water_plant(db, client_id, *, today=None):
     """Apply one daily watering. Call inside a write transaction."""
     today = korean_today() if today is None else today
-    growth, stage, last_water_date = _get_plant(db, client_id)
+    growth, stored_stage, last_water_date = _get_plant(db, client_id)
     if last_water_date == today:
         raise GameStateError(409, "오늘은 이미 물을 주었습니다.")
 
-    maximum = 100 if stage == "flowering" else 79
+    if type(growth) is not int or not 0 <= growth <= 100:
+        raise GameStateError(503, "현재 식물 성장 상태를 확인하지 못했습니다.")
+    current_stage = stage_for_growth(growth)
+    # The schema does not enforce that stage matches growth, so use the canonical
+    # stage derived from growth rather than allowing a stale stage to change limits.
+    if stored_stage not in {"sprout", "growing", "flowering"}:
+        raise GameStateError(503, "현재 식물 성장 단계를 확인하지 못했습니다.")
+
+    maximum = 79 if growth < 80 else 100
     growth = min(growth + 1, maximum, 100)
     stage = stage_for_growth(growth)
     db.execute(
