@@ -1,8 +1,11 @@
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import UTC, datetime
 from io import BytesIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Barrier
 import unittest
 from unittest.mock import patch
 from urllib.error import URLError
@@ -156,3 +159,127 @@ class SensorListTest(unittest.TestCase):
             response = self.get_sensors()
         self.assertEqual(response.status_code, 503)
         self.assertEqual(self.stored_sensors(), [])
+
+
+class CollectionSessionTest(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.database_path = Path(directory.name) / "sessions.db"
+        init_db(self.database_path)
+        config = patch.dict(app.config, {"DATABASE_PATH": self.database_path})
+        config.start()
+        self.addCleanup(config.stop)
+
+    def start_session(self, client_id):
+        return app.test_client().post(
+            "/api/v1/collection/sessions",
+            headers={"X-Client-Id": client_id},
+            json={},
+        )
+
+    def rows(self, query):
+        with closing(connect_db(self.database_path, existing_only=True)) as db:
+            return db.execute(query).fetchall()
+
+    def test_registers_user_and_persists_an_active_session(self):
+        response = self.start_session("client-a")
+        self.assertEqual(response.status_code, 201)
+        payload = response.get_json()
+        session_id = payload["data"]["sessionId"]
+        self.assertTrue(session_id)
+        self.assertEqual(payload, {
+            "status": "OK",
+            "message": "성공",
+            "data": {"sessionId": session_id, "state": "collecting"},
+        })
+        self.assertEqual(self.rows("SELECT client_id FROM users"), [("client-a",)])
+        stored_id, client_id, state, started_at, closed_at = self.rows(
+            "SELECT session_id, client_id, state, started_at, closed_at FROM collection_sessions"
+        )[0]
+        self.assertEqual((stored_id, client_id, state, closed_at),
+                         (session_id, "client-a", "collecting", None))
+        self.assertEqual(datetime.fromisoformat(started_at).tzinfo, UTC)
+        for table in ("game_states", "nutrient_inventory", "missions"):
+            self.assertEqual(self.rows(f"SELECT COUNT(*) FROM {table}"), [(0,)])
+
+    def test_duplicate_active_session_is_a_conflict_and_other_users_are_independent(self):
+        first = self.start_session("client-a")
+        duplicate = self.start_session("client-a")
+        other = self.start_session("client-b")
+
+        self.assertEqual(first.status_code, 201)
+        self.assertEqual(duplicate.status_code, 409)
+        self.assertEqual(duplicate.get_json(), {
+            "status": "ERROR", "message": "이미 수집 중인 세션이 있습니다.", "data": None,
+        })
+        self.assertEqual(other.status_code, 201)
+        self.assertEqual(self.rows(
+            "SELECT client_id, session_id FROM collection_sessions ORDER BY client_id"
+        ), [
+            ("client-a", first.get_json()["data"]["sessionId"]),
+            ("client-b", other.get_json()["data"]["sessionId"]),
+        ])
+
+    def test_existing_user_can_start_after_previous_session_is_closed(self):
+        first = self.start_session("client-a")
+        self.assertEqual(first.status_code, 201)
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute("UPDATE collection_sessions SET state = 'closed', closed_at = started_at")
+
+        second = self.start_session("client-a")
+        self.assertEqual(second.status_code, 201)
+        self.assertNotEqual(first.get_json()["data"]["sessionId"], second.get_json()["data"]["sessionId"])
+        self.assertEqual(self.rows("SELECT state FROM collection_sessions ORDER BY state"),
+                         [("closed",), ("collecting",)])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM users"), [(1,)])
+
+    def test_bad_requests_return_400_without_creating_rows(self):
+        client = app.test_client()
+        headers = {"X-Client-Id": "client-a"}
+        requests = [
+            {"json": {}},
+            {"headers": {"X-Client-Id": "   "}, "json": {}},
+            {"headers": headers},
+            {"headers": headers, "data": "{}", "content_type": "text/plain"},
+            {"headers": headers, "data": "{", "content_type": "application/json"},
+            {"headers": headers, "data": "null", "content_type": "application/json"},
+            {"headers": headers, "json": []},
+            {"headers": headers, "json": {"clientId": "other-user"}},
+        ]
+        for options in requests:
+            with self.subTest(options=options):
+                response = client.post("/api/v1/collection/sessions", **options)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(set(response.get_json()), {"status", "message", "data"})
+                self.assertEqual(response.get_json()["status"], "ERROR")
+                self.assertIsNone(response.get_json()["data"])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM users"), [(0,)])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM collection_sessions"), [(0,)])
+
+    def test_session_write_failure_rolls_back_user_registration(self):
+        with closing(connect_db(self.database_path)) as db, db:
+            db.executescript(
+                """CREATE TRIGGER fail_session_insert BEFORE INSERT ON collection_sessions
+                   BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END;"""
+            )
+        with self.assertLogs(app.logger):
+            response = self.start_session("client-a")
+        self.assertEqual(response.status_code, 503)
+        self.assertIsNone(response.get_json()["data"])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM users"), [(0,)])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM collection_sessions"), [(0,)])
+
+    def test_simultaneous_requests_create_only_one_session(self):
+        start = Barrier(2, timeout=5)
+
+        def request_session():
+            start.wait()
+            return self.start_session("client-a").status_code
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            requests = [executor.submit(request_session) for _ in range(2)]
+            statuses = sorted(result.result(timeout=10) for result in requests)
+        self.assertEqual(statuses, [201, 409])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM collection_sessions"), [(1,)])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM users"), [(1,)])

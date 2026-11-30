@@ -1,10 +1,11 @@
 from contextlib import closing
-from datetime import datetime
+from datetime import UTC, datetime
 from http.client import HTTPException
 import json
 import re
 import sqlite3
 from urllib.request import Request, urlopen
+from uuid import uuid4
 
 from flask import Blueprint, current_app, request
 
@@ -108,5 +109,40 @@ def create_collection_blueprint(connect_db):
             for sensor_id, lat, lon, enabled in rows
         ]
         return {"status": "OK", "message": "성공", "data": {"sensors": sensors}}
+
+    @collection.post("/collection/sessions")
+    def start_session():
+        client_id = request.headers.get("X-Client-Id", "").strip()
+        if not client_id:
+            return {"status": "ERROR", "message": "X-Client-Id 헤더가 필요합니다.", "data": None}, 400
+        if request.get_json(silent=True) != {}:
+            return {"status": "ERROR", "message": "본문은 빈 JSON 객체여야 합니다.", "data": None}, 400
+
+        session_id = str(uuid4())
+        started_at = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+        try:
+            with closing(connect_db(current_app.config["DATABASE_PATH"], existing_only=True)) as db, db:
+                db.execute(
+                    "INSERT INTO users (client_id) VALUES (?) ON CONFLICT(client_id) DO NOTHING",
+                    (client_id,),
+                )
+                created = db.execute(
+                    """INSERT INTO collection_sessions (session_id, client_id, state, started_at)
+                       VALUES (?, ?, 'collecting', ?)
+                       ON CONFLICT(client_id) WHERE state = 'collecting' DO NOTHING""",
+                    (session_id, client_id, started_at),
+                ).rowcount
+        except sqlite3.Error:
+            current_app.logger.exception("Collection session creation failed")
+            return {"status": "ERROR", "message": "수집 세션을 생성하지 못했습니다.", "data": None}, 503
+
+        if not created:
+            return {"status": "ERROR", "message": "이미 수집 중인 세션이 있습니다.", "data": None}, 409
+
+        return {
+            "status": "OK",
+            "message": "성공",
+            "data": {"sessionId": session_id, "state": "collecting"},
+        }, 201
 
     return collection
