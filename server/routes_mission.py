@@ -1,11 +1,10 @@
 from contextlib import closing
 from datetime import UTC, datetime
 import sqlite3
-from uuid import uuid4
 
 from flask import Blueprint, current_app, request
 
-from mission_queries import GOAL, find_current_mission
+from mission_queries import GOAL, find_current_mission, insert_collecting_mission
 
 
 def create_mission_blueprint(connect_db):
@@ -80,13 +79,15 @@ def create_mission_blueprint(connect_db):
                 if current[1] != "completed":
                     return {"status": "ERROR", "message": "이전 미션이 완료되지 않았습니다.", "data": None}, 409
 
-                mission_id = str(uuid4())
+                open_session = db.execute(
+                    "SELECT 1 FROM collection_sessions WHERE client_id = ? AND state = 'collecting'",
+                    (client_id,),
+                ).fetchone()
+                if open_session is not None:
+                    return {"status": "ERROR", "message": "기존 수집 세션을 먼저 종료해야 합니다.", "data": None}, 409
+
                 started_at = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
-                db.execute(
-                    """INSERT INTO missions (mission_id, client_id, state, started_at)
-                       VALUES (?, ?, 'collecting', ?)""",
-                    (mission_id, client_id, started_at),
-                )
+                mission_id = insert_collecting_mission(db, client_id, started_at)
         except sqlite3.Error:
             current_app.logger.exception("Next mission creation failed")
             return {"status": "ERROR", "message": "다음 미션을 시작하지 못했습니다.", "data": None}, 503

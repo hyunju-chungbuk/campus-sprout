@@ -200,8 +200,12 @@ class CollectionSessionTest(unittest.TestCase):
         self.assertEqual((stored_id, client_id, state, closed_at),
                          (session_id, "client-a", "collecting", None))
         self.assertEqual(datetime.fromisoformat(started_at).tzinfo, UTC)
-        for table in ("game_states", "nutrient_inventory", "missions"):
-            self.assertEqual(self.rows(f"SELECT COUNT(*) FROM {table}"), [(0,)])
+        self.assertEqual(self.rows("SELECT client_id, growth, stage FROM game_states"),
+                         [("client-a", 0, "sprout")])
+        self.assertEqual(self.rows("SELECT grade, quantity FROM nutrient_inventory ORDER BY grade"),
+                         [("advanced", 0), ("basic", 0), ("premium", 0)])
+        self.assertEqual(self.rows("SELECT client_id, state FROM missions"),
+                         [("client-a", "collecting")])
 
     def test_duplicate_active_session_is_a_conflict_and_other_users_are_independent(self):
         first = self.start_session("client-a")

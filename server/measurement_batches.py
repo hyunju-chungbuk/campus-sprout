@@ -11,7 +11,8 @@ from mission_queries import GOAL, find_current_mission
 
 PAIR_COUNT = GOAL * (GOAL - 1) // 2
 EARTH_RADIUS_METERS = 6_371_008.8
-DISTANCE_TOLERANCE_METERS = 1e-6
+DISTANCE_TOLERANCE_METERS = 0.01
+MAXIMUM_DISTANCE_ROUNDOFF_METERS = 1e-6
 UTC_TIMESTAMP = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
     r"(?:\.[0-9]{1,6})?(?:Z|\+00:00)"
@@ -136,10 +137,10 @@ def _validate_selection(completion, candidates, sensors):
         for first, second in combinations(eligible, 2)
     }
     average = _average_distance(sorted(ids), distances)
-    if not isclose(average, declared, rel_tol=0, abs_tol=DISTANCE_TOLERANCE_METERS):
+    if not average - DISTANCE_TOLERANCE_METERS <= declared <= average + DISTANCE_TOLERANCE_METERS:
         raise BatchError(422, "제출한 평균 거리가 서버 계산과 일치하지 않습니다.")
     maximum = max(_average_distance(group, distances) for group in combinations(eligible, GOAL))
-    if not isclose(average, maximum, rel_tol=0, abs_tol=DISTANCE_TOLERANCE_METERS):
+    if not isclose(average, maximum, rel_tol=0, abs_tol=MAXIMUM_DISTANCE_ROUNDOFF_METERS):
         raise BatchError(422, "최대 평균 거리 조합을 선택해야 합니다.")
     return ids, average
 
