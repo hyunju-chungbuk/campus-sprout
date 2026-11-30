@@ -167,4 +167,40 @@ def create_collection_blueprint(connect_db):
 
         return response
 
+    @collection.post("/collection/sessions/<session_id>/close")
+    def close_session(session_id):
+        client_id = request.headers.get("X-Client-Id", "").strip()
+        if not client_id:
+            return {"status": "ERROR", "message": "X-Client-Id 헤더가 필요합니다.", "data": None}, 400
+        if request.get_json(silent=True) != {}:
+            return {"status": "ERROR", "message": "본문은 빈 JSON 객체여야 합니다.", "data": None}, 400
+
+        try:
+            with closing(connect_db(current_app.config["DATABASE_PATH"], existing_only=True)) as db, db:
+                # Serialize closure with API-03 batch transactions.
+                db.execute("BEGIN IMMEDIATE")
+                closed_at = datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+                updated = db.execute(
+                    """UPDATE collection_sessions SET state = 'closed', closed_at = ?
+                       WHERE session_id = ? AND client_id = ? AND state = 'collecting'""",
+                    (closed_at, session_id, client_id),
+                ).rowcount
+                if not updated:
+                    exists = db.execute(
+                        "SELECT 1 FROM collection_sessions WHERE session_id = ? AND client_id = ?",
+                        (session_id, client_id),
+                    ).fetchone()
+                    if exists is None:
+                        return {"status": "ERROR", "message": "수집 세션을 찾을 수 없습니다.", "data": None}, 404
+                    return {"status": "ERROR", "message": "이미 종료된 세션입니다.", "data": None}, 409
+        except sqlite3.Error:
+            current_app.logger.exception("Collection session closure failed")
+            return {"status": "ERROR", "message": "수집 세션을 종료하지 못했습니다.", "data": None}, 503
+
+        return {
+            "status": "OK",
+            "message": "성공",
+            "data": {"sessionId": session_id, "state": "closed"},
+        }
+
     return collection

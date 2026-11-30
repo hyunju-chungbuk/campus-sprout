@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from datetime import UTC, datetime
 from itertools import combinations
 from math import fsum, nextafter, radians
 from pathlib import Path
@@ -212,3 +213,123 @@ class MeasurementBatchTest(unittest.TestCase):
         self.assertEqual(_grade(50), "advanced")
         self.assertEqual(_grade(nextafter(100, 0)), "advanced")
         self.assertEqual(_grade(100), "premium")
+
+    def close_session(self, *, client="client-a", session="s1"):
+        return app.test_client().post(
+            f"/api/v1/collection/sessions/{session}/close",
+            headers={"X-Client-Id": client},
+            json={},
+        )
+
+    def test_closes_below_goal_without_changing_measurements_or_mission(self):
+        payload = [self.reading("sensor 01")]
+        batch = self.post("b1", payload)
+        self.assertEqual(batch.status_code, 200)
+        self.assertEqual(batch.get_json()["data"]["distinctCount"], 1)
+
+        closed = self.close_session()
+        self.assertEqual(closed.status_code, 200)
+        self.assertEqual(closed.get_json(), {
+            "status": "OK", "message": "성공", "data": {"sessionId": "s1", "state": "closed"},
+        })
+        state, closed_at = self.rows("SELECT state, closed_at FROM collection_sessions")[0]
+        self.assertEqual(state, "closed")
+        self.assertTrue(closed_at.endswith("Z"))
+        self.assertEqual(datetime.fromisoformat(closed_at).tzinfo, UTC)
+        self.assert_error(self.close_session(), 409)
+        self.assertEqual(self.rows("SELECT closed_at FROM collection_sessions"), [(closed_at,)])
+
+        self.assert_error(self.post("late", payload), 409)
+        replay = self.post("b1", payload)
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.get_json(), batch.get_json())
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM measurements"), [(1,)])
+        self.assertEqual(self.rows("SELECT sensor_id FROM mission_sensors"), [("sensor 01",)])
+        self.assert_no_reward()
+
+    def test_close_with_no_mission_does_not_create_one(self):
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute("DELETE FROM missions")
+        self.assertEqual(self.close_session().status_code, 200)
+        self.assertEqual(self.rows("SELECT state FROM collection_sessions"), [("closed",)])
+        self.assertEqual(self.rows("SELECT * FROM missions"), [])
+        self.assertEqual(self.rows("SELECT * FROM rewards"), [])
+
+    def test_close_validates_header_body_and_session_owner(self):
+        client = app.test_client()
+        path = "/api/v1/collection/sessions/s1/close"
+        self.assert_error(client.post(path, json={}), 400)
+        self.assert_error(self.close_session(client="  "), 400)
+        self.assert_error(client.post(path, headers={"X-Client-Id": "client-a"}), 400)
+        self.assert_error(
+            client.post(path, headers={"X-Client-Id": "client-a"}, json={"completion": True}), 400
+        )
+        self.assert_error(self.close_session(session="unknown"), 404)
+        self.assert_error(self.close_session(client="other"), 404)
+        self.assertEqual(self.rows("SELECT state, closed_at FROM collection_sessions"), [("collecting", None)])
+
+    def test_final_batch_and_reward_survive_close_and_replay(self):
+        readings = [self.reading(sensor) for sensor in SENSOR_IDS]
+        completion = self.completion()
+        final = self.post("finish", readings, completion)
+        self.assertEqual(final.status_code, 200)
+
+        queries = [
+            "SELECT * FROM measurements ORDER BY measurement_id",
+            "SELECT * FROM missions",
+            "SELECT * FROM mission_sensors ORDER BY accepted_order",
+            "SELECT * FROM rewards",
+            "SELECT * FROM nutrient_inventory",
+        ]
+        before = [self.rows(query) for query in queries]
+        self.assertEqual(self.close_session().status_code, 200)
+        self.assertEqual([self.rows(query) for query in queries], before)
+
+        replay = self.post("finish", readings, completion)
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.get_json(), final.get_json())
+        self.assert_error(self.post("finish-again", completion=completion), 409)
+        self.assertEqual(self.rows("SELECT SUM(quantity) FROM nutrient_inventory"), [(1,)])
+
+    def test_concurrent_final_batch_and_close_have_consistent_results(self):
+        ready = Barrier(2, timeout=5)
+        readings = [self.reading(sensor) for sensor in SENSOR_IDS]
+        completion = self.completion()
+
+        def finish():
+            ready.wait()
+            return self.post("finish", readings, completion)
+
+        def close():
+            ready.wait()
+            return self.close_session()
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            final_request = executor.submit(finish)
+            close_request = executor.submit(close)
+            final = final_request.result(timeout=10)
+            self.assertEqual(close_request.result(timeout=10).status_code, 200)
+
+        self.assertEqual(self.rows("SELECT state FROM collection_sessions"), [("closed",)])
+        if final.status_code == 200:
+            self.assertEqual(self.rows("SELECT state FROM missions"), [("completed",)])
+            self.assertEqual(self.rows("SELECT COUNT(*) FROM measurements"), [(len(SENSOR_IDS),)])
+            self.assertEqual(self.rows("SELECT COUNT(*) FROM rewards"), [(1,)])
+            self.assertEqual(self.rows("SELECT SUM(quantity) FROM nutrient_inventory"), [(1,)])
+        else:
+            self.assert_error(final, 409)
+            self.assertEqual(self.rows("SELECT * FROM measurements"), [])
+            self.assertEqual(self.rows("SELECT * FROM measurement_batches"), [])
+            self.assertEqual(self.rows("SELECT * FROM mission_sensors"), [])
+            self.assert_no_reward()
+
+    def test_close_database_failure_leaves_session_open(self):
+        with closing(connect_db(self.database_path)) as db, db:
+            db.executescript(
+                """CREATE TRIGGER fail_session_close BEFORE UPDATE ON collection_sessions
+                   BEGIN SELECT RAISE(ABORT, 'test failure'); END;"""
+            )
+        with self.assertLogs(app.logger):
+            response = self.close_session()
+        self.assert_error(response, 503)
+        self.assertEqual(self.rows("SELECT state, closed_at FROM collection_sessions"), [("collecting", None)])
