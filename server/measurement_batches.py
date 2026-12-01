@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from itertools import combinations
 import json
@@ -13,6 +13,9 @@ PAIR_COUNT = GOAL * (GOAL - 1) // 2
 EARTH_RADIUS_METERS = 6_371_008.8
 DISTANCE_TOLERANCE_METERS = 0.01
 MAXIMUM_DISTANCE_ROUNDOFF_METERS = 1e-6
+MAX_FUTURE_MEASUREMENT_OFFSET = timedelta(seconds=60)
+REQUIRED_MEASUREMENT_FIELDS = {"sensorId", "measuredAt", "temperatureC", "co2Ppm"}
+MEASUREMENT_FIELDS = REQUIRED_MEASUREMENT_FIELDS | {"rssi"}
 UTC_TIMESTAMP = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
     r"(?:\.[0-9]{1,6})?(?:Z|\+00:00)"
@@ -20,9 +23,10 @@ UTC_TIMESTAMP = re.compile(
 
 
 class BatchError(Exception):
-    def __init__(self, status_code, message):
+    def __init__(self, status_code, message, rejected_measurements=()):
         super().__init__(message)
         self.status_code = status_code
+        self.rejected_measurements = rejected_measurements
 
 
 def parse_batch(payload):
@@ -47,21 +51,21 @@ def _utc_now():
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
 
 
-def _measurement(row, sensors, earliest):
-    required = {"sensorId", "measuredAt", "temperatureC", "co2Ppm"}
-    if not isinstance(row, dict) or not required <= row.keys() <= required | {"rssi"}:
-        return None
+def _measurement(row, sensors, earliest, latest):
+    if not isinstance(row, dict) or not REQUIRED_MEASUREMENT_FIELDS <= row.keys() <= MEASUREMENT_FIELDS:
+        return None, "invalid_measurement"
 
     sensor_id = row["sensorId"]
     if not isinstance(sensor_id, str) or not sensor_id.strip():
-        return None
+        return None, "invalid_measurement"
     if sensor_id not in sensors:
-        raise BatchError(404, "등록된 센서를 찾을 수 없습니다.")
+        return None, "unregistered_sensor"
+    if not sensors[sensor_id][2]:
+        return None, "disabled_sensor"
 
     timestamp, temp, co2, rssi = row["measuredAt"], row["temperatureC"], row["co2Ppm"], row.get("rssi")
     if (
-        not sensors[sensor_id][2]
-        or not isinstance(timestamp, str)
+        not isinstance(timestamp, str)
         or not UTC_TIMESTAMP.fullmatch(timestamp)
         or type(temp) not in (int, float)
         or not -327.68 <= temp <= 327.67
@@ -69,37 +73,71 @@ def _measurement(row, sensors, earliest):
         or not 0 <= co2 <= 65535
         or (rssi is not None and (type(rssi) is not int or not -(2**63) <= rssi < 2**63))
     ):
-        return None
+        return None, "invalid_measurement"
     try:
         measured_at = datetime.fromisoformat(timestamp)
     except ValueError:
-        return None
+        return None, "invalid_measurement"
     if measured_at < earliest:
-        return None
-    return sensor_id, measured_at.isoformat().replace("+00:00", "Z"), temp, co2, rssi
+        return None, "before_collection_start"
+    if measured_at > latest:
+        return None, "future_measured_at"
+    return (sensor_id, measured_at.isoformat().replace("+00:00", "Z"), temp, co2, rssi), None
 
 
-def _read_measurements(db, client_id, rows, sensors, earliest):
+def _already_observed(db, client_id, sensor_id, measured_at):
+    # The enclosing write transaction serializes this check with measurement inserts.
+    return db.execute(
+        """SELECT 1 FROM measurements
+           JOIN collection_sessions USING (session_id)
+           WHERE measurements.sensor_id = ? AND measurements.measured_at = ?
+             AND collection_sessions.client_id = ?
+           LIMIT 1""",
+        (sensor_id, measured_at, client_id),
+    ).fetchone() is not None
+
+
+def _read_measurements(db, client_id, rows, sensors, earliest, latest):
     accepted = {}
-    for row in rows:
-        reading = _measurement(row, sensors, earliest)
-        if reading is None or reading[:2] in accepted:
-            continue
-        sensor_id, measured_at, *_ = reading
-        # The enclosing write transaction serializes this check with measurement inserts.
-        already_stored = db.execute(
-            """SELECT 1 FROM measurements
-               JOIN collection_sessions USING (session_id)
-               WHERE measurements.sensor_id = ? AND measurements.measured_at = ?
-                 AND collection_sessions.client_id = ?
-               LIMIT 1""",
-            (sensor_id, measured_at, client_id),
-        ).fetchone()
-        if already_stored is None:
-            accepted[reading[:2]] = reading
+    rejected = []
+    for index, row in enumerate(rows):
+        reading, reason = _measurement(row, sensors, earliest, latest)
+        if reading is not None:
+            key = reading[:2]
+            if key not in accepted and not _already_observed(db, client_id, *key):
+                accepted[key] = reading
+                continue
+            reason = "duplicate_observation"
+
+        rejected.append({"index": index, "reason": reason})
+
     if rows and not accepted:
-        raise BatchError(422, "유효한 측정값이 없습니다.")
-    return list(accepted.values()), len(rows) - len(accepted)
+        if any(row["reason"] == "unregistered_sensor" for row in rejected):
+            raise BatchError(404, "등록된 센서를 찾을 수 없습니다.", rejected)
+        raise BatchError(422, "유효한 측정값이 없습니다.", rejected)
+    return list(accepted.values()), rejected
+
+
+def describe_rejections(rejections, measurements):
+    # The response can echo a rejected reading without storing it in the batch ledger.
+    described = []
+    for rejection in rejections:
+        row = measurements[rejection["index"]]
+        measurement = None
+        if isinstance(row, dict):
+            measurement = {
+                field: value for field, value in row.items()
+                if field in MEASUREMENT_FIELDS and (value is None or type(value) in (str, int, float, bool))
+            }
+        described.append({**rejection, "measurement": measurement})
+    return described
+
+
+def _with_rejection_details(response, measurements):
+    data = response.get("data")
+    if data and data.get("rejectedMeasurements"):
+        data["rejectedMeasurements"] = describe_rejections(data["rejectedMeasurements"], measurements)
+    return response
 
 
 def _average_distance(sensor_ids, distances):
@@ -208,7 +246,7 @@ def submit_batch(db, client_id, session_id, batch_id, request_hash, payload):
     if replay is not None:
         if replay[0] != request_hash:
             raise BatchError(409, "같은 배치 ID에 다른 요청 내용이 이미 저장되어 있습니다.")
-        return json.loads(replay[1])
+        return _with_rejection_details(json.loads(replay[1]), payload["measurements"])
 
     if session[0] != "collecting":
         raise BatchError(409, "종료된 세션입니다.")
@@ -233,34 +271,41 @@ def submit_batch(db, client_id, session_id, batch_id, request_hash, payload):
         sensor_id: (lat, lon, enabled)
         for sensor_id, lat, lon, enabled in read_sensor_catalog(db, mission_id)
     }
-    readings, rejected = _read_measurements(db, client_id, payload["measurements"], sensors, earliest)
+    now = _utc_now()
+    latest = datetime.fromisoformat(now) + MAX_FUTURE_MEASUREMENT_OFFSET
+    readings, rejected = _read_measurements(db, client_id, payload["measurements"], sensors, earliest, latest)
     candidates = dict(db.execute(
         "SELECT sensor_id, accepted_order FROM mission_sensors WHERE mission_id = ?",
         (mission_id,),
     ))
-    now = _utc_now()
     if state == "collecting":
         _record_candidates(db, mission_id, readings, sensors, candidates, now)
 
     if completion is None:
         data = {
-            "accepted": len(readings), "rejected": rejected, "missionId": mission_id,
+            "accepted": len(readings), "rejected": len(rejected), "missionId": mission_id,
             "distinctCount": GOAL if state == "completed" else len(candidates),
             "goal": GOAL, "reward": None,
         }
     else:
-        ids, average = _validate_selection(completion, candidates, sensors)
+        try:
+            ids, average = _validate_selection(completion, candidates, sensors)
+        except BatchError as error:
+            error.rejected_measurements = rejected
+            raise
         reward = _grant_reward(db, mission_id, client_id, ids, average, now)
         data = {
             "missionId": mission_id, "sensorIds": ids, "distinctCount": GOAL, "goal": GOAL,
             "state": "completed", "averageDistanceMeters": average, "reward": reward,
         }
 
+    if rejected:
+        data["rejectedMeasurements"] = rejected
     response = {"status": "OK", "message": "성공", "data": data}
     db.execute(
         """INSERT INTO measurement_batches (session_id, batch_id, accepted, rejected, request_hash, response_json)
            VALUES (?, ?, ?, ?, ?, ?)""",
-        (session_id, batch_id, len(readings), rejected, request_hash, json.dumps(response)),
+        (session_id, batch_id, len(readings), len(rejected), request_hash, json.dumps(response)),
     )
     db.executemany(
         """INSERT INTO measurements (session_id, batch_id, sensor_id, measured_at, temperature_c, co2_ppm, rssi)
@@ -268,5 +313,5 @@ def submit_batch(db, client_id, session_id, batch_id, request_hash, payload):
         [(session_id, batch_id, *reading) for reading in readings],
     )
     if readings and state == "collecting":
-        refresh_environment(db, client_id, session_id, now)
-    return response
+        refresh_environment(db, client_id, session_id, now, latest)
+    return _with_rejection_details(response, payload["measurements"])

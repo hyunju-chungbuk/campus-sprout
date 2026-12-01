@@ -14,7 +14,7 @@ def _category(value, lower, upper):
     return "high"
 
 
-def refresh_environment(db, client_id, session_id, now):
+def refresh_environment(db, client_id, session_id, now, latest):
     game_state = db.execute(
         "SELECT environment_updated_at FROM game_states WHERE client_id = ?", (client_id,)
     ).fetchone()
@@ -40,7 +40,7 @@ def refresh_environment(db, client_id, session_id, now):
                            THEN NULL ELSE temperature_c END AS temperature,
                       co2_ppm
                FROM measurements
-               WHERE session_id = ?
+               WHERE session_id = ? AND rtrim(measured_at, 'Z') <= ?
            ), ranked AS (
                SELECT temperature, co2_ppm,
                       ROW_NUMBER() OVER (
@@ -55,7 +55,7 @@ def refresh_environment(db, client_id, session_id, now):
            SELECT AVG(CASE WHEN temperature_rank = 1 THEN temperature END),
                   AVG(CASE WHEN co2_rank = 1 THEN co2_ppm END)
            FROM ranked""",
-        (session_id,),
+        (session_id, latest.isoformat().removesuffix("+00:00")),
     ).fetchone()
     if average_temperature is None and average_co2 is None:
         return

@@ -5,7 +5,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Barrier
+from threading import Barrier, Event
 import unittest
 from unittest.mock import patch
 from urllib.error import URLError
@@ -116,8 +116,8 @@ class SensorListTest(unittest.TestCase):
 
     def test_refresh_updates_coordinates_and_preserves_mac_enabled_and_absent_registrations(self):
         with closing(connect_db(self.database_path)) as db, db:
-            db.execute("INSERT INTO sensors VALUES ('sensor 07', 'fixture-mac', 1, 2, 0)")
-            db.execute("INSERT INTO sensors VALUES ('sensor 34', NULL, 3, 4, 1)")
+            db.execute("INSERT INTO sensors (sensor_id, mac, lat, lon, enabled) VALUES ('sensor 07', 'fixture-mac', 1, 2, 0)")
+            db.execute("INSERT INTO sensors (sensor_id, lat, lon, enabled) VALUES ('sensor 34', 3, 4, 1)")
         self.respond([self.row("opensrc1")])
         response = self.get_sensors()
         self.assertEqual(response.status_code, 200)
@@ -127,9 +127,60 @@ class SensorListTest(unittest.TestCase):
             ("sensor 34", None, 3.0, 4.0, 1),
         ])
 
+    def test_map_timestamp_is_persisted_and_only_a_strictly_newer_response_can_replace_it(self):
+        cases = [
+            (OLD_TIME, 36.60, 36.60),
+            (NEW_TIME, 36.61, 36.61),
+            (OLD_TIME, 36.62, 36.61),
+            (NEW_TIME, 36.63, 36.61),
+        ]
+        for timestamp, offered, expected in cases:
+            with self.subTest(timestamp=timestamp, offered=offered):
+                self.respond([self.row("sensor 18", offered, timestamp=timestamp)])
+                reply = self.get_sensors()
+                self.assertEqual(reply.status_code, 200)
+                self.assertEqual(reply.get_json()["data"]["sensors"][0]["lat"], expected)
+
+        with closing(connect_db(self.database_path)) as db:
+            self.assertEqual(db.execute(
+                "SELECT lat, map_observed_at FROM sensors WHERE sensor_id = 'sensor 18'"
+            ).fetchone(), (36.61, "2026-11-30T06:20:00Z"))
+
+    def test_slower_older_public_response_cannot_overwrite_a_newer_coordinate(self):
+        older_fetch_in_progress = Event()
+        finish_older_fetch = Event()
+
+        def fetch(*_args, **_options):
+            if not older_fetch_in_progress.is_set():
+                older_fetch_in_progress.set()
+                if not finish_older_fetch.wait(5):
+                    raise TimeoutError("test did not release older fetch")
+                row = self.row("sensor 18", 36.60, timestamp=OLD_TIME)
+            else:
+                row = self.row("sensor 18", 36.61, timestamp=NEW_TIME)
+            return BytesIO(json.dumps([row]).encode("utf-8"))
+
+        def get(client_id):
+            return app.test_client().get("/api/v1/sensors", headers={"X-Client-Id": client_id})
+
+        self.urlopen.side_effect = fetch
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            older = pool.submit(get, "older-fetch")
+            try:
+                self.assertTrue(older_fetch_in_progress.wait(5))
+                newer_response = pool.submit(get, "newer-fetch").result(timeout=5)
+                self.assertEqual(newer_response.status_code, 200)
+            finally:
+                finish_older_fetch.set()
+            older_response = older.result(timeout=5)
+
+        self.assertEqual(older_response.status_code, 200)
+        self.assertEqual(older_response.get_json(), newer_response.get_json())
+        self.assertEqual(self.stored_sensors(), [("sensor 18", None, 36.61, 127.4, 1)])
+
     def test_upstream_errors_leave_existing_registrations_untouched(self):
         with closing(connect_db(self.database_path)) as db, db:
-            db.execute("INSERT INTO sensors VALUES ('sensor 07', NULL, 1, 2, 1)")
+            db.execute("INSERT INTO sensors (sensor_id, lat, lon, enabled) VALUES ('sensor 07', 1, 2, 1)")
         self.urlopen.side_effect = URLError("offline")
         with self.assertLogs(app.logger):
             response = self.get_sensors()

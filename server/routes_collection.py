@@ -1,5 +1,5 @@
 from contextlib import closing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from http.client import HTTPException
 import json
 import re
@@ -10,7 +10,7 @@ from uuid import uuid4
 from flask import Blueprint, current_app, request
 
 from game_state import ensure_game_state
-from measurement_batches import BatchError, parse_batch, submit_batch
+from measurement_batches import BatchError, describe_rejections, parse_batch, submit_batch
 from mission_queries import (
     find_current_mission,
     insert_collecting_mission,
@@ -20,6 +20,7 @@ from mission_queries import (
 
 
 SENSOR_MAP_URL = "http://203.255.81.72:10021/sensor/api/map"
+SENSOR_MAP_TIMEZONE = timezone(timedelta(hours=9))
 OPEN_SOURCE_NAMES = {
     "opensrc1": "sensor 07",
     "opensrc2": "sensor 15",
@@ -53,7 +54,7 @@ def _installation_coordinates(row: dict) -> tuple[float | None, float | None]:
     return float(lat), float(lon)
 
 
-def _latest_installations(records: object) -> list[tuple[str, float | None, float | None]]:
+def _latest_installations(records: object) -> list[tuple[str, float | None, float | None, str]]:
     if not isinstance(records, list):
         raise ValueError("Sensor map must be a JSON array")
 
@@ -67,8 +68,9 @@ def _latest_installations(records: object) -> list[tuple[str, float | None, floa
             continue
         try:
             # The public map uses English ctime strings. All rows are in KST.
-            observed_at = datetime.strptime(timestamp, "%a %b %d %H:%M:%S %Y")
-        except ValueError:
+            local_time = datetime.strptime(timestamp, "%a %b %d %H:%M:%S %Y")
+            observed_at = local_time.replace(tzinfo=SENSOR_MAP_TIMEZONE).astimezone(UTC)
+        except (ValueError, OverflowError):
             continue
 
         coordinates = _installation_coordinates(row)
@@ -81,10 +83,13 @@ def _latest_installations(records: object) -> list[tuple[str, float | None, floa
 
     if records and not latest:
         raise ValueError("Sensor map contains no records with a recognized name and time")
-    return [(sensor_id, *coordinates) for sensor_id, (_, coordinates) in latest.items()]
+    return [
+        (sensor_id, *coordinates, observed_at.isoformat().replace("+00:00", "Z"))
+        for sensor_id, (observed_at, coordinates) in latest.items()
+    ]
 
 
-def _fetch_installations() -> list[tuple[str, float | None, float | None]]:
+def _fetch_installations() -> list[tuple[str, float | None, float | None, str]]:
     upstream_request = Request(SENSOR_MAP_URL, method="GET")
     with urlopen(upstream_request, timeout=5) as response:
         return _latest_installations(json.load(response))
@@ -104,8 +109,12 @@ def create_collection_blueprint(connect_db):
             with closing(connect_db(current_app.config["DATABASE_PATH"], existing_only=True)) as db, db:
                 db.execute("BEGIN IMMEDIATE")
                 db.executemany(
-                    """INSERT INTO sensors (sensor_id, lat, lon, enabled) VALUES (?, ?, ?, 1)
-                       ON CONFLICT(sensor_id) DO UPDATE SET lat = excluded.lat, lon = excluded.lon""",
+                    """INSERT INTO sensors (sensor_id, lat, lon, map_observed_at, enabled)
+                       VALUES (?, ?, ?, ?, 1)
+                       ON CONFLICT(sensor_id) DO UPDATE SET
+                           lat = excluded.lat, lon = excluded.lon, map_observed_at = excluded.map_observed_at
+                       WHERE sensors.map_observed_at IS NULL
+                          OR excluded.map_observed_at > sensors.map_observed_at""",
                     installations,
                 )
                 current = find_current_mission(db, client_id)
@@ -179,7 +188,10 @@ def create_collection_blueprint(connect_db):
                 db.execute("BEGIN IMMEDIATE")
                 response = submit_batch(db, client_id, session_id, batch_id, request_hash, payload)
         except BatchError as error:
-            return {"status": "ERROR", "message": str(error), "data": None}, error.status_code
+            data = None
+            if error.rejected_measurements:
+                data = {"rejectedMeasurements": describe_rejections(error.rejected_measurements, payload["measurements"])}
+            return {"status": "ERROR", "message": str(error), "data": data}, error.status_code
         except sqlite3.Error:
             current_app.logger.exception("Measurement batch storage failed")
             return {"status": "ERROR", "message": "측정 배치를 저장하지 못했습니다.", "data": None}, 503
