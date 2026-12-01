@@ -131,6 +131,27 @@ class EnvironmentUpdateTest(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(self.environment(), ("high", "low", NOW))
 
+    def test_future_and_legacy_out_of_range_readings_do_not_affect_environment(self):
+        far_future = "2026-12-01T05:00:00Z"
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute("INSERT INTO measurement_batches VALUES ('s-a', 'legacy', 1, 0, 'fixture', '{}')")
+            db.execute(
+                """INSERT INTO measurements
+                   (session_id, batch_id, sensor_id, measured_at, temperature_c, co2_ppm)
+                   VALUES ('s-a', 'legacy', 'sensor 01', ?, 35, 2500)""",
+                (far_future,),
+            )
+
+        reported = self.post("current", NOW, [
+            self.reading("sensor 01", 12, 800),
+            self.reading("sensor 02", 40, 3000, "2026-11-30T05:01:00.000001Z"),
+        ])
+        self.assertEqual(reported.status_code, 200)
+        self.assertEqual(reported.get_json()["data"]["rejectedMeasurements"][0]["reason"], "future_measured_at")
+        self.assertEqual(self.environment(), ("low", "low", NOW))
+        self.assertEqual(self.rows("SELECT measured_at FROM measurements ORDER BY measurement_id"),
+                         [(far_future,), (NOW,)])
+
     def test_empty_and_invalid_measurements_leave_the_initial_state_unchanged(self):
         self.assertEqual(self.post("empty", NOW, []).status_code, 200)
         invalid = self.reading("sensor 01", 30, -1)

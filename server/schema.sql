@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS sensors (
     mac TEXT,
     lat REAL CHECK (lat BETWEEN -90.0 AND 90.0),
     lon REAL CHECK (lon BETWEEN -180.0 AND 180.0),
-    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1))
+    enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+    map_observed_at TEXT
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS collection_sessions (

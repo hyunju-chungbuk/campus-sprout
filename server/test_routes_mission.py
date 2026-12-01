@@ -282,10 +282,14 @@ class CurrentMissionTest(unittest.TestCase):
                 },
             )
 
-        self.assert_api_error(post_reading(NOW), 422)
-        self.assert_api_error(post_reading(next_start), 422)
-        self.assertEqual(self.get_mission().get_json()["data"]["sensorIds"], [])
-        accepted = post_reading(session_start)
+        with patch("measurement_batches._utc_now", return_value=session_start):
+            for old_time in (NOW, next_start):
+                rejected = post_reading(old_time)
+                self.assertEqual(rejected.status_code, 422)
+                self.assertEqual(rejected.get_json()["data"]["rejectedMeasurements"][0]["reason"],
+                                 "before_collection_start")
+            self.assertEqual(self.get_mission().get_json()["data"]["sensorIds"], [])
+            accepted = post_reading(session_start)
         self.assertEqual(accepted.status_code, 200)
         self.assertEqual(accepted.get_json()["data"]["missionId"], mission_id)
         self.assertEqual(accepted.get_json()["data"]["distinctCount"], 1)

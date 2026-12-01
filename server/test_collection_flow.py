@@ -194,9 +194,10 @@ class CollectionFlowTest(unittest.TestCase):
             {"sensorId": sensor, "measuredAt": NOW, "temperatureC": 22, "co2Ppm": 700}
             for sensor in SENSORS
         ]
-        self.assert_status(self.post(path, body={
-            "batchId": "observations", "measurements": readings, "completion": None,
-        }), 200)
+        with patch("measurement_batches._utc_now", return_value=NOW):
+            self.assert_status(self.post(path, body={
+                "batchId": "observations", "measurements": readings, "completion": None,
+            }), 200)
         changed_sensor = best[0]
         new_records = [
             {"sensor": changed_sensor, "latitude": None, "longitude": None,

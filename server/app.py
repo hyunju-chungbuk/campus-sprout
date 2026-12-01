@@ -27,6 +27,10 @@ def init_db(database_path: Path = DATABASE_PATH) -> None:
     with closing(connect_db(database_path)) as connection, connection:
         connection.execute("PRAGMA journal_mode = WAL")
         connection.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+        connection.execute("BEGIN IMMEDIATE")
+        columns = {column[1] for column in connection.execute("PRAGMA table_info(sensors)")}
+        if "map_observed_at" not in columns:
+            connection.execute("ALTER TABLE sensors ADD COLUMN map_observed_at TEXT")
         ensure_game_state(connection)
 
 

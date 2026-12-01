@@ -26,6 +26,9 @@ class MeasurementBatchTest(unittest.TestCase):
         config = patch.dict(app.config, {"DATABASE_PATH": self.database_path})
         config.start()
         self.addCleanup(config.stop)
+        clock = patch("measurement_batches._utc_now", return_value=NOW)
+        clock.start()
+        self.addCleanup(clock.stop)
         self.coordinates = {sensor: i * 0.0002 for i, sensor in enumerate(SENSOR_IDS)}
         with closing(connect_db(self.database_path)) as db, db:
             db.execute("INSERT INTO users VALUES ('client-a')")
@@ -69,11 +72,15 @@ class MeasurementBatchTest(unittest.TestCase):
             sensors = max(combinations(SENSOR_IDS, 5), key=self.distance)
         return {"sensorIds": list(sensors), "averageDistanceMeters": self.distance(sensors)}
 
-    def assert_error(self, response, status):
+    def assert_error(self, response, status, *, reason=None):
         self.assertEqual(response.status_code, status)
         self.assertEqual(set(response.get_json()), {"status", "message", "data"})
         self.assertEqual(response.get_json()["status"], "ERROR")
-        self.assertIsNone(response.get_json()["data"])
+        data = response.get_json()["data"]
+        if reason is None:
+            self.assertIsNone(data)
+        else:
+            self.assertEqual([row["reason"] for row in data["rejectedMeasurements"]], [reason])
 
     def assert_no_reward(self):
         self.assertEqual(self.rows("SELECT * FROM rewards"), [])
@@ -91,7 +98,13 @@ class MeasurementBatchTest(unittest.TestCase):
             self.reading("sensor 05", temperatureC=True),
         ])
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.get_json()["data"], {
+        data = response.get_json()["data"]
+        rejected = data.pop("rejectedMeasurements")
+        self.assertEqual([(row["index"], row["reason"]) for row in rejected], [
+            (1, "duplicate_observation"), (3, "invalid_measurement"),
+            (4, "invalid_measurement"), (5, "invalid_measurement"),
+        ])
+        self.assertEqual(data, {
             "accepted": 2, "rejected": 4, "missionId": "m1", "distinctCount": 1,
             "goal": 5, "reward": None,
         })
@@ -102,12 +115,83 @@ class MeasurementBatchTest(unittest.TestCase):
         self.assertEqual(self.rows("SELECT sensor_id, accepted_order FROM mission_sensors"),
                          [("sensor 01", 1)])
 
+    def test_future_readings_are_accepted_through_sixty_seconds_inclusive(self):
+        boundary = self.reading("sensor 01", "2026-11-30T05:01:00Z")
+        inside = self.reading("sensor 02", "2026-11-30T05:00:59.999999Z")
+        outside = self.reading("sensor 03", "2026-11-30T05:01:00.000001Z")
+        response = self.post("b1", [boundary, inside, outside])
+
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()["data"]
+        self.assertEqual((data["accepted"], data["rejected"], data["distinctCount"]), (2, 1, 2))
+        self.assertEqual(data["rejectedMeasurements"], [
+            {"index": 2, "measurement": outside, "reason": "future_measured_at"},
+        ])
+        self.assertEqual(self.rows("SELECT sensor_id FROM measurements ORDER BY sensor_id"),
+                         [("sensor 01",), ("sensor 02",)])
+        self.assert_error(self.post("b2", [outside]), 422, reason="future_measured_at")
+
+    def test_rejected_values_are_not_stored_and_replay_restores_them(self):
+        future = self.reading("sensor 02", "2026-11-30T05:02:00Z")
+        readings = [self.reading("sensor 01"), future]
+        response = self.post("mixed", readings)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.get_json()["data"]["rejectedMeasurements"][0]["measurement"], future)
+        self.assertEqual(self.rows(
+            """SELECT json_type(response_json, '$.data.rejectedMeasurements[0].measurement'),
+                      json_extract(response_json, '$.data.rejectedMeasurements[0].reason')
+               FROM measurement_batches"""
+        ), [(None, "future_measured_at")])
+        self.assertEqual(self.post("mixed", readings).get_json(), response.get_json())
+
+    def test_mixed_unknown_sensor_is_reported_and_valid_rows_are_saved_and_replayed(self):
+        unknown = self.reading("sensor 07")
+        unknown_only = self.post("unknown-only", [unknown])
+        self.assert_error(unknown_only, 404, reason="unregistered_sensor")
+        malformed = self.reading("sensor 01", gps={"lat": 12, "lon": 34})
+        readings = [unknown, self.reading("sensor 01"), malformed]
+        response = self.post("mixed", readings)
+        self.assertEqual(response.status_code, 200)
+        data = response.get_json()["data"]
+        self.assertEqual((data["accepted"], data["rejected"], data["distinctCount"]), (1, 2, 1))
+        self.assertEqual(data["rejectedMeasurements"], [
+            {"index": 0, "measurement": unknown, "reason": "unregistered_sensor"},
+            {"index": 2, "measurement": self.reading("sensor 01"), "reason": "invalid_measurement"},
+        ])
+
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute("INSERT INTO sensors (sensor_id, enabled) VALUES ('sensor 07', 1)")
+        replay = self.post("mixed", readings)
+        self.assertEqual(replay.get_json(), response.get_json())
+        self.assert_error(self.post("mixed", readings[1:]), 409)
+        self.assertEqual(self.rows("SELECT sensor_id FROM measurements"), [("sensor 01",)])
+
+    def test_mixed_completion_preserves_atomicity_and_returns_rejections(self):
+        sensors = SENSOR_IDS[:5]
+        readings = [self.reading(sensor) for sensor in sensors] + [self.reading("sensor 07")]
+        expected_rejection = [{"index": 5, "measurement": readings[5], "reason": "unregistered_sensor"}]
+        completion = self.completion(sensors)
+        invalid = self.post("b1", readings, {**completion, "averageDistanceMeters": -1})
+        self.assertEqual(invalid.status_code, 422)
+        self.assertEqual(invalid.get_json()["data"]["rejectedMeasurements"], expected_rejection)
+        self.assertEqual(self.rows("SELECT * FROM measurements"), [])
+        self.assert_no_reward()
+
+        finished = self.post("b1", readings, completion)
+        self.assertEqual(finished.status_code, 200)
+        data = finished.get_json()["data"]
+        self.assertEqual(data["state"], "completed")
+        self.assertEqual(data["rejectedMeasurements"], expected_rejection)
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM measurements"), [(5,)])
+        self.assertEqual(self.rows("SELECT COUNT(*) FROM rewards"), [(1,)])
+        self.assertEqual(self.post("b1", readings, completion).get_json(), finished.get_json())
+
     def test_same_observation_is_rejected_across_batches_and_sessions_for_one_user(self):
         reading = self.reading("sensor 01")
         original = self.post("b1", [reading])
         self.assertEqual(original.status_code, 200)
         duplicate = self.reading("sensor 01", "2026-11-30T05:00:00.000000+00:00")
-        self.assert_error(self.post("b2", [duplicate]), 422)
+        self.assert_error(self.post("b2", [duplicate]), 422, reason="duplicate_observation")
         self.assertEqual(self.post("b1", [reading]).get_json(), original.get_json())
         with closing(connect_db(self.database_path)) as db, db:
             db.execute("UPDATE collection_sessions SET state = 'closed', closed_at = started_at")
@@ -171,8 +255,8 @@ class MeasurementBatchTest(unittest.TestCase):
         self.assert_error(app.test_client().post(path, headers=headers, json={"batchId": "b"}), 400)
         self.assert_error(self.post("b0", client=" "), 400)
         self.assert_error(self.post("b0", session="unknown"), 404)
-        self.assert_error(self.post("b0", [self.reading("sensor 97")]), 404)
-        self.assert_error(self.post("b0", [self.reading("sensor 01", co2Ppm=-1)]), 422)
+        self.assert_error(self.post("b0", [self.reading("sensor 97")]), 404, reason="unregistered_sensor")
+        self.assert_error(self.post("b0", [self.reading("sensor 01", co2Ppm=-1)]), 422, reason="invalid_measurement")
         with closing(connect_db(self.database_path)) as db, db:
             db.execute("DELETE FROM missions")
         self.assert_error(self.post("b0", [self.reading("sensor 01")]), 409)

@@ -85,10 +85,15 @@ class SchemaTest(unittest.TestCase):
         )
         self.db.commit()
 
+        self.db.execute("ALTER TABLE sensors DROP COLUMN map_observed_at")
         self.db.execute("DROP TABLE mission_sensor_coordinates")
         self.db.commit()
         init_db(self.database_path)
+        init_db(self.database_path)
         with closing(connect_db(self.database_path, existing_only=True)) as reopened:
+            self.assertEqual(reopened.execute(
+                "SELECT sensor_id, lat, lon, map_observed_at FROM sensors WHERE sensor_id = 'sensor 01'"
+            ).fetchone(), ("sensor 01", 36.625 + 1 / 1000, 127.45, None))
             self.assertEqual(reopened.execute("SELECT sensor_id FROM mission_sensors").fetchall(),
                              [("sensor 01",)])
             self.assertEqual(reopened.execute("SELECT co2_ppm FROM measurements").fetchall(), [(710,)])
