@@ -9,18 +9,30 @@ import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** [CampusApi] 의 OkHttp 구현. 모든 요청에 X-Client-Id 헤더를 붙인다. */
+/** [CampusApi]·[CollectionApi] 의 OkHttp 구현. 모든 요청에 X-Client-Id 헤더를 붙인다. */
 open class OkHttpCampusApi(
     private val baseUrl: String,
     private val clientId: () -> String,
     protected val client: OkHttpClient = defaultClient()
-) : CampusApi {
+) : CampusApi, CollectionApi {
 
     override fun fetchSensors(): ApiResult<List<SensorInfo>> =
         execute(get("/sensors"), CampusJson::parseSensors)
 
     override fun fetchCurrentMission(): ApiResult<MissionSnapshot> =
         execute(get("/mission/current"), CampusJson::parseMission)
+
+    override fun startSession(): ApiResult<String> =
+        execute(post("/collection/sessions", EMPTY_BODY), CampusJson::parseSessionId)
+
+    override fun sendBatch(sessionId: String, body: String): ApiResult<BatchResponse> =
+        execute(post("/collection/sessions/${encode(sessionId)}/measurements", body), CampusJson::parseBatch)
+
+    override fun closeSession(sessionId: String): ApiResult<Unit> =
+        execute(post("/collection/sessions/${encode(sessionId)}/close", EMPTY_BODY)) { }
+
+    private fun encode(segment: String): String =
+        java.net.URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
 
     protected fun get(path: String): Request = request(path).get().build()
 
@@ -51,6 +63,7 @@ open class OkHttpCampusApi(
 
     companion object {
         val JSON: MediaType = MediaType.get("application/json; charset=utf-8")
+        private const val EMPTY_BODY = "{}"
 
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(5, TimeUnit.SECONDS)
@@ -86,6 +99,17 @@ object CampusJson {
             state = data.getString("state")
         )
     }
+
+    /** API-02 응답 data → sessionId */
+    fun parseSessionId(data: JSONObject): String = data.getString("sessionId")
+
+    /** API-03 응답 data. 측정값 응답과 완료 승인 응답 모두 처리한다. */
+    fun parseBatch(data: JSONObject): BatchResponse = BatchResponse(
+        accepted = data.optInt("accepted", 0),
+        rejected = data.optInt("rejected", 0),
+        distinctCount = data.getInt("distinctCount"),
+        missionCompleted = data.optString("state") == MissionSnapshot.STATE_COMPLETED
+    )
 
     fun message(body: String): String = try {
         JSONObject(body).optString("message", "")
