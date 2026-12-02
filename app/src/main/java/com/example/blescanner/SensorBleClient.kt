@@ -13,11 +13,12 @@ import android.os.Looper
 import android.os.ParcelUuid
 import android.provider.Settings
 import android.util.Log
+import com.example.blescanner.collection.SensorScanner
 import com.example.blescanner.location.BleSensorIdentity
 import com.example.blescanner.location.SensorObservation
 import com.example.blescanner.location.VisitSensorProtocol
 
-class SensorBleClient(private val context: Context) {
+class SensorBleClient(private val context: Context) : SensorScanner {
 
     interface OnDataTransmittedListener {
         fun onDataTransmitted(
@@ -35,8 +36,8 @@ class SensorBleClient(private val context: Context) {
 
     var listener: OnDataTransmittedListener? = null
 
-    var onObservation: ((SensorObservation) -> Unit)? = null
-    var onScanFailed: (() -> Unit)? = null
+    override var onObservation: ((SensorObservation) -> Unit)? = null
+    override var onScanFailed: (() -> Unit)? = null
 
     private val httpClient = HttpApiClient()
     private val visitServiceUuid = ParcelUuid.fromString(VisitSensorProtocol.SERVICE_UUID)
@@ -68,7 +69,7 @@ class SensorBleClient(private val context: Context) {
     private var activeCallback: ScanCallback? = null
     private var activeScanner: BluetoothLeScanner? = null
 
-    val isScanning: Boolean
+    override val isScanning: Boolean
         get() = activeCallback != null
 
     private val lastProcessedTimestampMap =
@@ -267,7 +268,7 @@ class SensorBleClient(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    fun startScan(): Boolean {
+    override fun startScan(): Boolean {
         if (activeCallback != null) return true
 
         return try {
@@ -292,7 +293,7 @@ class SensorBleClient(private val context: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    fun stopScan() {
+    override fun stopScan() {
         val callback = activeCallback ?: return
         val scanner = activeScanner
         activeCallback = null
