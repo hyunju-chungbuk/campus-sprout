@@ -13,7 +13,7 @@ class SensorDistanceAssessment private constructor(
 ) {
     companion object {
         internal const val SENSOR_COUNT = 5
-        private const val PAIR_COUNT = SENSOR_COUNT * (SENSOR_COUNT - 1) / 2
+        internal const val PAIR_COUNT = SENSOR_COUNT * (SENSOR_COUNT - 1) / 2
 
         internal fun fromTotalDistance(totalDistanceMeters: Double): SensorDistanceAssessment {
             require(totalDistanceMeters.isFinite() && totalDistanceMeters >= 0)

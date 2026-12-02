@@ -2,7 +2,12 @@ package com.example.blescanner.location
 
 sealed interface FiveSensorResult {
     data class InsufficientSensors(val count: Int) : FiveSensorResult
+    /** [distanceMeters] 는 설치 좌표 기준 10쌍 거리의 합. */
     data class Selection(val sensorNames: List<String>, val distanceMeters: Double) : FiveSensorResult {
+        /** 평균 D (FR-15): 10쌍 Haversine 거리 합 / 10. */
+        val averageDistanceMeters: Double
+            get() = distanceMeters / SensorDistanceAssessment.PAIR_COUNT
+
         fun assess(): SensorDistanceAssessment =
             SensorDistanceAssessment.fromTotalDistance(distanceMeters)
     }
