@@ -37,6 +37,7 @@ class SensorBleClient(private val context: Context) : SensorScanner {
     var listener: OnDataTransmittedListener? = null
 
     override var onObservation: ((SensorObservation) -> Unit)? = null
+    override var onReading: ((SensorReading) -> Unit)? = null
     override var onScanFailed: (() -> Unit)? = null
 
     private val httpClient = HttpApiClient()
@@ -105,17 +106,19 @@ class SensorBleClient(private val context: Context) : SensorScanner {
                     null
                 }
 
-                val officialName = VisitSensorProtocol.officialNameForVisit(
-                    scanRecord.deviceName ?: deviceName,
-                    visitPayload
-                )
+                val localName = scanRecord.deviceName ?: deviceName
+                val knownMac = macAddress.takeUnless { it == "00:00:00:00:00:00" }
+                val officialName = VisitSensorProtocol.officialNameForVisit(localName, visitPayload)
                 if (officialName != null) {
-                    val observedSensor = BleSensorIdentity(
-                        officialName,
-                        macAddress.takeUnless { it == "00:00:00:00:00:00" }
-                    )
+                    val observedSensor = BleSensorIdentity(officialName, knownMac)
                     onObservation?.invoke(SensorObservation(observedSensor, scanResult.timestampNanos))
                 }
+
+                // 공용 포맷(0x181A): Local name 과 길이를 확인하고 정규화한 유효 측정값만 전달한다.
+                SensorDataParser.parseAdvertisement(localName, visitPayload, scanResult.rssi, knownMac)
+                    ?.let { reading -> onReading?.invoke(reading) }
+
+                // 아래는 기존 공용 서버 업로드 경로 (Opensrc_team7, MAC 별 2초 제한). 그대로 유지한다.
 
                 if (deviceName != "Opensrc_team7" || payload == null) return
 

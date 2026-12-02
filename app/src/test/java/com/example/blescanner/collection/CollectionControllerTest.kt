@@ -1,5 +1,6 @@
 package com.example.blescanner.collection
 
+import com.example.blescanner.SensorReading
 import com.example.blescanner.bridge.CollectionError
 import com.example.blescanner.bridge.CollectionPhase
 import com.example.blescanner.bridge.CollectionState
@@ -148,13 +149,16 @@ class CollectionControllerTest {
         assertEquals(1, scripts.count { it.endsWith("window.onMissionCompleted();") })
     }
 
-    @Test fun readingsOnlyWhileCollecting() {
+    @Test fun readingsOnlyWhileCollectingGoToScreenAndBackend() {
         val c = newController()
-        c.onReading("sensor 01", 20.0, 500, -60)
+        val reading = SensorReading("sensor 01", 20.0, 500, 0L, rssi = -60)
+        scanner.onReading?.invoke(reading)
         assertTrue(scripts.none { "onSensorReading" in it })
+        assertTrue(backend.readings.isEmpty())
         c.start()
-        c.onReading("sensor 01", 20.0, 500, -60)
+        scanner.onReading?.invoke(reading)
         assertEquals(1, scripts.count { "onSensorReading" in it })
+        assertEquals(listOf(reading), backend.readings)
     }
 
     private fun argumentsOf(function: String): List<String> =
@@ -167,6 +171,7 @@ class CollectionControllerTest {
 
     private class FakeScanner : SensorScanner {
         override var onObservation: ((SensorObservation) -> Unit)? = null
+        override var onReading: ((SensorReading) -> Unit)? = null
         override var onScanFailed: (() -> Unit)? = null
         override var isScanning = false
         var failStart = false
@@ -191,8 +196,10 @@ class CollectionControllerTest {
         var starts = 0
         var stops = 0
         var listener: CollectionBackend.Listener? = null
+        val readings = mutableListOf<SensorReading>()
         override fun start(listener: CollectionBackend.Listener) { starts++; this.listener = listener }
         override fun stop() { stops++ }
+        override fun record(reading: SensorReading) { readings += reading }
     }
 
     private class ManualScheduler : Scheduler {

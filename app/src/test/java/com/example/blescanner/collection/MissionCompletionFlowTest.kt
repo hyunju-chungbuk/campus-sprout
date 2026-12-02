@@ -113,6 +113,7 @@ class MissionCompletionFlowTest {
             flow.reset()
         }
         override fun stop() {}
+        override fun record(reading: com.example.blescanner.SensorReading) {}
         fun onBatchResponse(distinctCount: Int) {
             if (flow.onDistinctCount(distinctCount) == MissionOutcome.Completed) listener?.onMissionCompleted()
         }
@@ -140,6 +141,7 @@ class MissionCompletionFlowTest {
 
     private class NoScanner : SensorScanner {
         override var onObservation: ((SensorObservation) -> Unit)? = null
+        override var onReading: ((com.example.blescanner.SensorReading) -> Unit)? = null
         override var onScanFailed: (() -> Unit)? = null
         override var isScanning = false
         override fun startScan(): Boolean { isScanning = true; return true }
