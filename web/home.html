@@ -520,28 +520,16 @@ const request = (p, m, b) => MOCK ? mockApi(p, m, b) : api(p, m, b);
 let state = null;
 
 function tempInfo(s) {
-  const t = s.temperatureC;
-  if (typeof t === "number") {
-    const v = t.toFixed(1);
-    if (t >= CONFIG.TEMP.hotAt)  return { cls: "hot",  text: `온도 ${v}℃ · 더워요` };
-    if (t <= CONFIG.TEMP.coldAt) return { cls: "cold", text: `온도 ${v}℃ · 추워요` };
-    return { cls: "", text: `온도 ${v}℃ · 적당해요` };
-  }
   const k = s.environment && s.environment.temperature;
-  return { hot: { cls: "hot", text: "온도 · 더워요" }, low: { cls: "cold", text: "온도 · 추워요" } }[k]
-      || { cls: "", text: "온도 · 적당해요" };
+  if (k === "high") return { cls: "hot",  text: "온도 · 더워요" };
+  if (k === "low")  return { cls: "cold", text: "온도 · 추워요" };
+  return { cls: "", text: "온도 · 적당해요" };
 }
 function co2Info(s) {
-  const c = s.co2Ppm;
-  if (typeof c === "number") {
-    const v = c.toLocaleString();
-    if (c >= CONFIG.CO2.badFrom)  return { sky: "#C9CBC9", text: `CO₂ ${v}ppm · 위험해요` };
-    if (c >= CONFIG.CO2.goodBelow) return { sky: "#F3E6A8", text: `CO₂ ${v}ppm · 탁해요` };
-    return { sky: "#CFE9A0", text: `CO₂ ${v}ppm · 쾌적해요` };
-  }
   const k = s.environment && s.environment.co2;
-  return { low: { sky: "#CFE9A0", text: "CO₂ · 쾌적해요" }, high: { sky: "#C9CBC9", text: "CO₂ · 위험해요" } }[k]
-      || { sky: "#F3E6A8", text: "CO₂ · 탁해요" };
+  if (k === "low")  return { sky: "#CFE9A0", text: "CO₂ · 쾌적해요" };
+  if (k === "high") return { sky: "#C9CBC9", text: "CO₂ · 위험해요" };
+  return { sky: "#F3E6A8", text: "CO₂ · 탁해요" };
 }
 
 function render(s) {
