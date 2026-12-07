@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ko">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>서버 관리 대시보드 | 캠퍼스 새싹 지킴이</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}">
+    <script src="{{ url_for('static', filename='dashboard.js') }}" defer></script>
+</head>
+<body data-api="{{ url_for('dashboard.data') }}">
+    <header class="site-header">
+        <div class="shell brand">
+            <span class="brand-icon" aria-hidden="true"></span>
+            <span>캠퍼스 새싹 지킴이</span>
+            <nav aria-label="대시보드 바로가기">
+                <a href="#measurements">측정값</a>
+                <a href="#missions">미션</a>
+                <a href="#users">사용자</a>
+                <a href="#batches">배치</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="shell">
+        <div class="hero">
+            <div>
+                <h1>서버 관리 대시보드</h1>
+                <div class="status-list" aria-label="연결 상태">
+                    <span id="server-status" class="status">서버 연결 확인 중</span>
+                    <span id="database-status" class="status">DB 연결 확인 중</span>
+                </div>
+            </div>
+            <div class="refresh">
+                <span class="refresh-caption">5초마다 자동 갱신 <span aria-hidden="true">·</span> <time id="updated">갱신 대기 중</time></span>
+                <button type="button" id="refresh-button"><span aria-hidden="true">↻</span> 새로고침</button>
+            </div>
+        </div>
+
+        <p id="notice" class="notice" role="status" hidden></p>
+        <noscript><p class="notice">실시간 데이터를 조회하려면 JavaScript를 활성화하세요.</p></noscript>
+
+        <dl class="metrics" aria-label="운영 현황">
+            {% for key, label in [
+                ('sensors', '등록 센서'), ('active_sensors', '활성 센서'), ('users', '사용자'),
+                ('sessions', '수집 세션'), ('measurements', '누적 측정값'), ('completed_missions', '완료 미션')
+            ] %}
+            <div class="metric"><dt>{{ label }}</dt><dd data-metric="{{ key }}">—</dd></div>
+            {% endfor %}
+        </dl>
+
+        {% for key, title, columns in [
+            ('measurements', '최근 측정값', ['센서', '온도 (°C)', 'CO₂ (ppm)', '측정 시각 (KST)', 'RSSI (dBm)']),
+            ('missions', '미션', ['미션 ID', '사용자', '상태', '수집 센서 수', '선택된 센서', '평균 거리 (m)', '지급 영양제']),
+            ('users', '사용자 및 식물 상태', ['사용자', '성장도', '성장 단계', '온도 상태', 'CO₂ 상태', '일반', '고급', '최고급']),
+            ('batches', '측정 배치', ['배치 식별자', '사용자', '승인', '거부'])
+        ] %}
+        <section class="panel" id="{{ key }}" aria-labelledby="{{ key }}-title">
+            <div class="panel-header">
+                <h2 id="{{ key }}-title">{{ title }}</h2>
+                {% if key == 'measurements' %}
+                <span class="panel-meta">측정 시각 기준 최근 30건</span>
+                {% else %}
+                <span class="panel-meta" data-total="{{ key }}"></span>
+                {% endif %}
+            </div>
+            <div class="table-scroll" role="region" aria-label="{{ title }} 표" tabindex="0">
+                <table>
+                    <thead><tr>{% for column in columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
+                    <tbody><tr><td class="empty" colspan="{{ columns | length }}">데이터를 조회하는 중입니다.</td></tr></tbody>
+                </table>
+            </div>
+            {% if key != 'measurements' %}
+            <div class="pagination" aria-label="{{ title }} 페이지">
+                <button type="button" data-step="-1" disabled>이전</button>
+                <span data-page>—</span>
+                <button type="button" data-step="1" disabled>다음</button>
+            </div>
+            {% endif %}
+        </section>
+        {% endfor %}
+    </main>
+</body>
+</html>
