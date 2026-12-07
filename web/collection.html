@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<!-- saved from url=(0078)file:///C:/Users/ASUS/OneDrive/Documents/KakaoTalk%20Downloads/collection.html -->
+<html lang="ko"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>캠퍼스 새싹 지킴이 - 센서 수집 (UI-02)</title>
+<style>
+  :root {
+    --bg: #EAF3D6;
+    --card: #FFFFFF;
+    --line: #E3E8D2;
+    --green: #6FAE5A;
+    --green-d: #3F6B2E;
+    --chip-bg: rgba(78, 90, 54, .93);
+    --text: #33402A;
+    --sub: #7A8760;
+    --warn: #D2525A;
+    --amber: #E3B14F;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; background: #222; font-family: "Noto Sans KR", "Apple SD Gothic Neo", sans-serif; color: var(--text); }
+
+  #app {
+    position: relative; width: 100%; max-width: 430px; min-height: 100%;
+    margin: 0 auto; background: var(--bg);
+    padding: calc(14px + env(safe-area-inset-top, 0px)) 16px calc(24px + env(safe-area-inset-bottom, 0px));
+  }
+
+  /* ---------- 상단 ---------- */
+  .top { display: flex; align-items: center; gap: 6px; margin-bottom: 14px; }
+  .back-btn { width: 36px; height: 36px; border: 0; background: none; color: var(--green-d); }
+  .back-btn svg { width: 26px; height: 26px; }
+  .top h1 { font-size: 19px; font-weight: 800; }
+
+  .card { background: var(--card); border-radius: 18px; padding: 16px; margin-bottom: 12px; box-shadow: 0 2px 6px rgba(60, 80, 30, .08); }
+  .card h2 { font-size: 13px; color: var(--sub); font-weight: 700; margin-bottom: 10px; }
+
+  /* ---------- 수집 상태 ---------- */
+  .status { display: flex; align-items: center; gap: 12px; }
+  .dot { width: 14px; height: 14px; border-radius: 50%; background: #B8BFA8; flex: none; }
+  .collecting .dot { background: var(--green); animation: pulse 1.4s infinite; }
+  @keyframes pulse { 50% { opacity: .35; transform: scale(.85); } }
+  #stateText { font-size: 17px; font-weight: 800; }
+  #stateSub { font-size: 12.5px; color: var(--sub); margin-top: 2px; }
+  #errorBox {
+    margin-top: 12px; padding: 10px 12px; border-radius: 12px;
+    background: #FDECEC; color: var(--warn); font-size: 13px; font-weight: 700; line-height: 1.45;
+  }
+  #errorBox[hidden] { display: none; }
+
+  /* ---------- 미션 진행도 ---------- */
+  .progress-head { display: flex; justify-content: space-between; align-items: baseline; }
+  #progressText { font-size: 24px; font-weight: 800; color: var(--green-d); }
+  #progressSub { font-size: 12.5px; color: var(--sub); }
+  .slots { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 12px; }
+  .slot {
+    height: 40px; border-radius: 12px; border: 2px dashed #C9D3B0;
+    display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; color: #A3AD8A;
+  }
+  .slot.on { border: 0; background: var(--green); color: #fff; }
+
+  /* ---------- 센서 목록 ---------- */
+  .list { list-style: none; }
+  .list li {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 10px 2px; border-top: 1px solid var(--line); font-size: 14px;
+  }
+  .list li:first-child { border-top: 0; }
+  .list .name { font-weight: 800; }
+  .list .meta { font-size: 12px; color: var(--sub); text-align: right; line-height: 1.4; }
+  .tag { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 800; margin-left: 6px; }
+  .tag.ok { background: #E2F1D7; color: var(--green-d); }
+  .tag.new { background: #FFF1CF; color: #9A6B10; }
+  .empty { font-size: 13px; color: var(--sub); padding: 6px 2px; }
+
+  /* ---------- GPS 방문 상태 ---------- */
+  .gps { display: flex; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 700; }
+  #gpsChip { padding: 5px 12px; border-radius: 12px; background: var(--chip-bg); color: #fff; font-size: 12.5px; }
+  #gpsChip.bad { background: var(--warn); }
+  #gpsChip.wait { background: #9AA6B2; }
+
+  /* ---------- 버튼 ---------- */
+  .btn {
+    width: 100%; padding: 15px; margin-top: 10px; border: 0; border-radius: 16px;
+    font-size: 16px; font-weight: 800; color: #fff; background: var(--green);
+    box-shadow: 0 3px 6px rgba(0,0,0,.15);
+  }
+  .btn:active { transform: scale(.98); }
+  .btn.stop { background: var(--warn); }
+  .btn.sub { background: #fff; color: var(--green-d); border: 2px solid var(--green); box-shadow: none; }
+  .btn:disabled { background: #C3C9B6; color: #fff; border-color: #C3C9B6; box-shadow: none; }
+
+  /* ---------- 토스트 ---------- */
+  #toast {
+    position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 30;
+    max-width: 80%; padding: 10px 16px; border-radius: 14px; background: rgba(30,30,30,.88);
+    color: #fff; font-size: 13px; text-align: center; opacity: 0; pointer-events: none; transition: opacity .25s;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <div class="top">
+    <button class="back-btn" id="btnBack" aria-label="뒤로">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4 7 12l8 8"></path></svg>
+    </button>
+    <h1>센서 수집</h1>
+  </div>
+
+  <!-- 1. 수집 상태 · 권한 / 오류 안내 -->
+  <section class="card" id="statusCard">
+    <div class="status">
+      <span class="dot"></span>
+      <div>
+        <div id="stateText">수집 대기 중</div>
+        <div id="stateSub">수집 시작을 누르면 주변 센서를 찾아요</div>
+      </div>
+    </div>
+    <div id="errorBox" hidden=""></div>
+  </section>
+
+  <!-- 2. 미션 진행도 -->
+  <section class="card">
+    <h2>미션 진행도</h2>
+    <div class="progress-head">
+      <div id="progressText">0 / 5</div>
+      <div id="progressSub">5개 더 모으면 완료</div>
+    </div>
+    <div class="slots" id="slots"><div class="slot ">1</div><div class="slot ">2</div><div class="slot ">3</div><div class="slot ">4</div><div class="slot ">5</div></div>
+  </section>
+
+  <!-- 3. 수집 센서 목록 -->
+  <section class="card">
+    <h2 id="listTitle">수집한 센서 (0개 인정)</h2>
+    <ul class="list" id="sensorList"><li class="empty">아직 수집한 센서가 없어요</li></ul>
+  </section>
+
+  <!-- 4. GPS 방문 상태 (로컬) -->
+  <section class="card">
+    <div class="gps">
+      <span>GPS 방문 확인</span>
+      <span id="gpsChip" class="wait">대기 중</span>
+    </div>
+  </section>
+
+  <!-- 버튼 -->
+  <button class="btn" id="btnToggle">수집 시작</button>
+  <button class="btn sub" id="btnResult" disabled="">미션 결과 확인</button>
+  <button class="btn sub" id="btnHome">식물 메인으로</button>
+
+  <div id="toast" class="">서버에 연결할 수 없어요</div>
+</div>
+
+<script>
+/* ================= 설정 (home.html과 같은 규칙) ================= */
+const CONFIG = {
+  BASE_URL: "http://10.0.2.2:5000/api/v1",
+  MISSION_POLL_MS: 10 * 1000,   // 수집 중 미션 진행도 새로고침 간격 (서버 배치 10초와 맞춤)
+};
+
+const NATIVE = window.Android || null;
+const MOCK = !NATIVE && location.search.includes("mock");
+const callNative = (fn, ...a) => (NATIVE && typeof NATIVE[fn] === "function") ? NATIVE[fn](...a) : null;
+const $ = id => document.getElementById(id);
+
+function clientId() {
+  const id = callNative("getClientId");
+  if (id) return id;
+  try {
+    let v = localStorage.getItem("clientId");
+    if (!v) { v = "web-" + Math.random().toString(36).slice(2, 10); localStorage.setItem("clientId", v); }
+    return v;
+  } catch (e) { return "web-test"; }
+}
+async function api(path, method = "GET", body = null) {
+  const res = await fetch(CONFIG.BASE_URL + path, {
+    method,
+    headers: { "Content-Type": "application/json", "X-Client-Id": clientId() },
+    body: body ? JSON.stringify(body) : (method === "POST" ? "{}" : undefined),
+  });
+  let json = null;
+  try { json = await res.json(); } catch (e) {}
+  if (!res.ok) { const err = new Error((json && json.message) || "요청 실패"); err.status = res.status; throw err; }
+  return json.data;
+}
+
+/* ================= 브라우저 테스트용 가짜 데이터 (?mock) ================= */
+const mock = { collecting: false, sensorIds: ["sensor 18", "sensor 19"], timer: null };
+const MOCK_POOL = ["sensor 07", "sensor 21", "sensor 03", "sensor 18", "sensor 30"];
+async function mockApi(path) {
+  if (path === "/mission/current") {
+    const n = mock.sensorIds.length;
+    return { missionId: "m001", sensorIds: mock.sensorIds.slice(), distinctCount: n, goal: 5,
+             state: n >= 5 ? "completed" : "collecting", averageDistanceMeters: n >= 5 ? 85.0 : null,
+             reward: n >= 5 ? { grade: "advanced", quantity: 1 } : null };
+  }
+  if (path === "/sensors") return { sensors: [] };
+}
+const mockNative = {
+  startCollection() {
+    mock.collecting = true;
+    onCollectionState({ state: "collecting", error: null });
+    onVisitState({ status: "ok" });
+    mock.timer = setInterval(() => {
+      const id = MOCK_POOL[Math.floor(Math.random() * MOCK_POOL.length)];
+      onSensorReading({ sensorId: id, temperatureC: +(20 + Math.random() * 8).toFixed(1),
+                        co2Ppm: Math.round(600 + Math.random() * 900), rssi: -50 - Math.round(Math.random() * 40) });
+      if (!mock.sensorIds.includes(id)) mock.sensorIds.push(id);
+      if (mock.sensorIds.length >= 5) { clearInterval(mock.timer); onMissionCompleted(); }
+    }, 1500);
+  },
+  stopCollection() {
+    clearInterval(mock.timer); mock.collecting = false;
+    onCollectionState({ state: "idle", error: null });
+  },
+};
+const request = p => MOCK ? mockApi(p) : api(p);
+const native = (fn, ...a) => MOCK ? (mockNative[fn] ? mockNative[fn](...a) : null) : callNative(fn, ...a);
+
+/* ================= 화면 상태 ================= */
+let collecting = false;
+let mission = null;                    // API-05 응답
+const readings = {};                   // sensorId → 최근 측정값 (onSensorReading)
+
+const ERROR_TEXT = {
+  PERMISSION_DENIED: "블루투스·위치 권한이 필요해요. 설정에서 권한을 허용해 주세요.",
+  BLUETOOTH_OFF:     "블루투스가 꺼져 있어요. 블루투스를 켜고 다시 시작해 주세요.",
+  NO_SENSOR:         "주변에서 센서를 찾지 못했어요. 센서 가까이 이동해 주세요.",
+  SERVER_ERROR:      "서버에 전송하지 못했어요. 수집 기록은 보관 중이고 자동으로 다시 보내요.",
+};
+const GPS_TEXT = {
+  ok:                { text: "방문 확인됨", cls: "" },
+  permission_denied: { text: "위치 권한 없음", cls: "bad" },
+  low_accuracy:      { text: "위치 정확도 부족", cls: "bad" },
+  no_fix:            { text: "위치 찾는 중", cls: "wait" },
+};
+
+const parse = j => { if (j == null) return null; if (typeof j === "string") { try { return JSON.parse(j); } catch (e) { return null; } } return j; };
+
+function renderCollection(s) {
+  collecting = !!s && s.state === "collecting";
+  $("statusCard").classList.toggle("collecting", collecting);
+  $("stateText").textContent = collecting ? "수집 중" : "수집 대기 중";
+  $("stateSub").textContent = collecting
+    ? "다른 화면으로 가도 수집은 계속돼요"
+    : "수집 시작을 누르면 주변 센서를 찾아요";
+  const err = s && s.error;
+  $("errorBox").hidden = !err;
+  $("errorBox").textContent = err ? (ERROR_TEXT[err] || "문제가 생겼어요: " + err) : "";
+  const btn = $("btnToggle");
+  btn.textContent = collecting ? "수집 종료" : "수집 시작";
+  btn.classList.toggle("stop", collecting);
+}
+
+function renderMission(m) {
+  mission = m;
+  const goal = (m && m.goal) || 5;
+  const ids = (m && m.sensorIds) || [];
+  const count = m ? m.distinctCount : 0;
+  const done = !!m && m.state === "completed";
+
+  $("progressText").textContent = `${count} / ${goal}`;
+  $("progressSub").textContent = done ? "미션 완료! 결과를 확인하세요 🎉" : `${Math.max(0, goal - count)}개 더 모으면 완료`;
+  $("slots").innerHTML = Array.from({ length: goal }, (_, i) =>
+    `<div class="slot ${i < count ? "on" : ""}">${i < count ? "✓" : i + 1}</div>`).join("");
+  $("btnResult").disabled = !done;
+  renderList();
+}
+
+function renderList() {
+  const accepted = (mission && mission.sensorIds) || [];
+  const seen = Object.keys(readings).filter(id => !accepted.includes(id));
+  const all = [...accepted, ...seen];
+  $("listTitle").textContent = `수집한 센서 (${accepted.length}개 인정)`;
+  if (!all.length) { $("sensorList").innerHTML = `<li class="empty">아직 수집한 센서가 없어요</li>`; return; }
+  $("sensorList").innerHTML = all.map(id => {
+    const r = readings[id];
+    const tag = accepted.includes(id) ? `<span class="tag ok">인정</span>` : `<span class="tag new">확인 중</span>`;
+    const meta = r
+      ? `${r.temperatureC != null ? r.temperatureC + "℃" : "-"} · CO₂ ${r.co2Ppm != null ? r.co2Ppm : "-"}ppm<br>신호 ${r.rssi != null ? r.rssi + "dBm" : "-"}`
+      : "측정값 대기";
+    return `<li><span><span class="name">${escapeHtml(id)}</span>${tag}</span><span class="meta">${meta}</span></li>`;
+  }).join("");
+}
+const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+let toastTimer;
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 1800);
+}
+
+async function refreshMission() {
+  try { renderMission(await request("/mission/current")); }
+  catch (e) {
+    if (e.status === 404) renderMission(null);
+    else toast("서버에 연결할 수 없어요");
+  }
+}
+
+/* ================= 앱(Kotlin) → 화면 콜백 (이름 바꾸지 마세요) ================= */
+window.onCollectionState = json => renderCollection(parse(json));
+window.onSensorReading = json => {
+  const r = parse(json);
+  if (!r || !r.sensorId) return;
+  readings[r.sensorId] = r;
+  renderList();
+};
+window.onVisitState = json => {
+  const v = parse(json) || {};
+  const g = GPS_TEXT[v.status] || { text: "알 수 없음", cls: "wait" };
+  $("gpsChip").textContent = g.text;
+  $("gpsChip").className = g.cls;
+};
+window.onMissionCompleted = async () => {
+  await refreshMission();
+  toast("미션 완료! 🎉");
+  setTimeout(goMission, 900);
+};
+
+/* ================= 버튼 ================= */
+function goMission() {
+  if (callNative("openMission") === null && !NATIVE) location.href = "mission.html" + (MOCK ? "?mock" : "");
+}
+$("btnToggle").onclick = () => {
+  if (!NATIVE && !MOCK) return toast("수집은 앱에서만 할 수 있어요");
+  native(collecting ? "stopCollection" : "startCollection");
+  if (collecting) setTimeout(refreshMission, 800);   // 종료 후 서버 최종 상태 다시 확인
+};
+$("btnResult").onclick = goMission;
+$("btnHome").onclick = () => { if (NATIVE) callNative("finishScreen"); else location.href = "home.html" + (MOCK ? "?mock" : ""); };
+$("btnBack").onclick = $("btnHome").onclick;
+
+/* ================= 시작 ================= */
+renderCollection(parse(callNative("getCollectionState")) || { state: "idle", error: null });   // 화면 전환 뒤 복원
+renderMission(null);
+refreshMission();
+setInterval(() => { if (collecting) refreshMission(); }, CONFIG.MISSION_POLL_MS);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshMission(); });
+</script>
+
+
+</body></html>
