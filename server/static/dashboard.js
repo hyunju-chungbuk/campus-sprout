@@ -19,7 +19,7 @@
     });
     const missionLabels = new Map([["collecting", "수집 중"], ["completed", "완료"]]);
     const gradeLabels = new Map([["basic", "일반"], ["advanced", "고급"], ["premium", "최고급"]]);
-    const stageLabels = new Map([["sprout", "새싹"], ["growing", "성장"], ["blooming", "개화"]]);
+    const stageLabels = new Map([["sprout", "새싹"], ["growing", "성장"], ["flowering", "개화"]]);
     const temperatureLabels = new Map([["low", "저온"], ["normal", "적정"], ["high", "고온"]]);
     const co2Labels = new Map([["low", "낮음"], ["normal", "보통"], ["high", "높음"]]);
     const unavailable = "—";
