@@ -463,7 +463,7 @@
     <button class="act mid idle" id="btnCollect">
       <span class="circle"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.600" stroke-linecap="round" style="width:44px;height:44px">
         <path class="wifi-wave" d="M2.500 9.500a14 14 0 0 1 19 0"/><path class="wifi-wave" d="M6 13a9 9 0 0 1 12 0"/><path class="wifi-wave" d="M9.300 16.300a4.300 4.300 0 0 1 5.400 0"/><circle cx="12" cy="19.500" r="1.200" fill="#fff"/></svg></span>
-      <span id="collectLabel">수집 시작</span>
+      <span id="collectLabel">센서 수집</span>
     </button>
     <button class="act" id="btnNutri">
       <span class="circle">
@@ -596,7 +596,7 @@ function renderMission(m) {
 function setCollecting(on) {
   $("btnCollect").classList.toggle("on", !!on);
   $("btnCollect").classList.toggle("idle", !on);
-  $("collectLabel").textContent = on ? "수집 중" : "수집 시작";
+  $("collectLabel").textContent = on ? "수집 중" : "센서 수집";
 }
 function setNotice(text) { const n = $("notice"); n.textContent = text; n.hidden = !text; }
 
@@ -639,8 +639,14 @@ document.querySelectorAll(".grade").forEach(btn => btn.onclick = () => act(async
   await refreshState();
 }));
 
-$("btnCollect").onclick = () => callNative("openCollection") ?? toast("수집 화면은 앱에서 열려요");
-$("btnMission").onclick = () => callNative("openMission")    ?? toast("미션 화면은 앱에서 열려요");
+$("btnCollect").onclick = () => {
+  if (NATIVE) callNative("openCollection");
+  else location.href = "collection.html" + (MOCK ? "?mock" : "");
+};
+$("btnMission").onclick = () => {
+  if (NATIVE) callNative("openMission");
+  else location.href = "mission.html" + (MOCK ? "?mock" : "");
+};
 $("btnMap").onclick     = () => callNative("openSensorMap")  ?? toast("센서 지도는 준비 중이에요");
 const BOOK = [
   { icon: "🌱", name: "새싹",        desc: `성장도 0 ~ ${CONFIG.SPROUT_UNTIL - 1}`,               from: 0 },
@@ -666,6 +672,7 @@ if (MOCK) setNotice("[닉네임]님이 9분 전 고급 영양제를 받았어요
 refreshAll();
 setInterval(refreshState, 5 * 60 * 1000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshAll(); });
+window.addEventListener("pageshow", e => { if (e.persisted) refreshAll(); });
 </script>
 </body>
 </html>

@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<!-- saved from url=(0075)file:///C:/Users/ASUS/OneDrive/Documents/KakaoTalk%20Downloads/mission.html -->
+<html lang="ko"><head><meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
+
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>캠퍼스 새싹 지킴이 - 미션 완료 (UI-03)</title>
+<style>
+  :root {
+    --bg: #EAF3D6;
+    --card: #FFFFFF;
+    --line: #E3E8D2;
+    --green: #6FAE5A;
+    --green-d: #3F6B2E;
+    --text: #33402A;
+    --sub: #7A8760;
+    --basic: #8DBF6A;
+    --advanced: #E3B14F;
+    --premium: #B07CD8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; background: #222; font-family: "Noto Sans KR", "Apple SD Gothic Neo", sans-serif; color: var(--text); }
+
+  #app {
+    position: relative; width: 100%; max-width: 430px; min-height: 100%;
+    margin: 0 auto; background: var(--bg);
+    padding: calc(14px + env(safe-area-inset-top, 0px)) 16px calc(24px + env(safe-area-inset-bottom, 0px));
+  }
+  .top { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
+  .back-btn { width: 36px; height: 36px; border: 0; background: none; color: var(--green-d); }
+  .back-btn svg { width: 26px; height: 26px; }
+  .top h1 { font-size: 19px; font-weight: 800; }
+
+  /* ---------- 완료 배너 ---------- */
+  .hero { text-align: center; padding: 18px 0 14px; }
+  .hero .big { font-size: 54px; line-height: 1; }
+  #heroTitle { font-size: 22px; font-weight: 800; margin-top: 10px; }
+  #heroSub { font-size: 13.5px; color: var(--sub); margin-top: 4px; }
+
+  .card { background: var(--card); border-radius: 18px; padding: 16px; margin-bottom: 12px; box-shadow: 0 2px 6px rgba(60, 80, 30, .08); }
+  .card h2 { font-size: 13px; color: var(--sub); font-weight: 700; margin-bottom: 8px; }
+  .row { display: flex; gap: 12px; }
+  .row .card { flex: 1; margin-bottom: 12px; }
+  .value { font-size: 22px; font-weight: 800; color: var(--green-d); }
+  .value small { font-size: 13px; font-weight: 700; color: var(--sub); margin-left: 2px; }
+
+  /* ---------- 보상 ---------- */
+  .reward { display: flex; align-items: center; gap: 14px; }
+  .bottle {
+    width: 56px; height: 56px; border-radius: 16px; flex: none;
+    display: flex; align-items: center; justify-content: center; background: var(--advanced);
+  }
+  .bottle svg { width: 30px; height: 30px; }
+  .bottle.basic { background: var(--basic); }
+  .bottle.premium { background: var(--premium); }
+  #rewardText { font-size: 17px; font-weight: 800; }
+  #rewardSub { font-size: 12.5px; color: var(--sub); margin-top: 2px; }
+
+  /* ---------- 센서 목록 ---------- */
+  .list { list-style: none; counter-reset: n; }
+  .list li { display: flex; align-items: center; gap: 10px; padding: 9px 2px; border-top: 1px solid var(--line); font-size: 14px; font-weight: 700; }
+  .list li:first-child { border-top: 0; }
+  .list li::before {
+    counter-increment: n; content: counter(n);
+    width: 24px; height: 24px; border-radius: 50%; background: var(--green); color: #fff;
+    font-size: 12px; display: flex; align-items: center; justify-content: center;
+  }
+  .empty { font-size: 13px; color: var(--sub); }
+
+  /* ---------- 버튼 ---------- */
+  .btn {
+    width: 100%; padding: 15px; margin-top: 10px; border: 0; border-radius: 16px;
+    font-size: 16px; font-weight: 800; color: #fff; background: var(--green);
+    box-shadow: 0 3px 6px rgba(0,0,0,.15);
+  }
+  .btn:active { transform: scale(.98); }
+  .btn.sub { background: #fff; color: var(--green-d); border: 2px solid var(--green); box-shadow: none; }
+  .btn:disabled { background: #C3C9B6; color: #fff; box-shadow: none; }
+
+  #toast {
+    position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 30;
+    max-width: 80%; padding: 10px 16px; border-radius: 14px; background: rgba(30,30,30,.88);
+    color: #fff; font-size: 13px; text-align: center; opacity: 0; pointer-events: none; transition: opacity .25s;
+  }
+  #toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <div class="top">
+    <button class="back-btn" id="btnBack" aria-label="뒤로">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4 7 12l8 8"></path></svg>
+    </button>
+    <h1>미션</h1>
+  </div>
+
+  <div class="hero">
+    <div class="big" id="heroIcon">🌱</div>
+    <div id="heroTitle">진행 중인 미션이 없어요</div>
+    <div id="heroSub">식물 메인에서 수집을 시작해 보세요</div>
+  </div>
+
+  <!-- 미션 완료 5/5 · 평균 직선거리 -->
+  <div class="row">
+    <section class="card">
+      <h2>미션 진행</h2>
+      <div class="value" id="progress">- / 5</div>
+    </section>
+    <section class="card">
+      <h2>평균 직선거리</h2>
+      <div class="value" id="distance">-</div>
+    </section>
+  </div>
+
+  <!-- 보상 -->
+  <section class="card">
+    <h2>받은 보상</h2>
+    <div class="reward">
+      <div class="bottle " id="bottle">
+        <svg viewBox="0 0 24 24"><rect x="9" y="1.500" width="6" height="3" rx="1" fill="#5A4A2A"></rect><path d="M8 5h8v2.200l1.500 2.300V20a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2V9.500L8 7.200Z" fill="#fff"></path></svg>
+      </div>
+      <div>
+        <div id="rewardText">아직 없어요</div>
+        <div id="rewardSub">센서 5개를 모으면 영양제를 받아요</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 인정 센서 5개 -->
+  <section class="card">
+    <h2>인정된 센서</h2>
+    <ul class="list" id="sensorList"><li class="empty">아직 인정된 센서가 없어요</li></ul>
+  </section>
+
+  <button class="btn" id="btnNext" disabled="">다음 미션 시작</button>
+  <button class="btn sub" id="btnHome">식물 메인으로</button>
+
+  <div id="toast" class="">서버에 연결할 수 없어요</div>
+</div>
+
+<script>
+const CONFIG = { BASE_URL: "http://10.0.2.2:5000/api/v1" };
+
+const NATIVE = window.Android || null;
+const MOCK = !NATIVE && location.search.includes("mock");
+const callNative = (fn, ...a) => (NATIVE && typeof NATIVE[fn] === "function") ? NATIVE[fn](...a) : null;
+const $ = id => document.getElementById(id);
+
+function clientId() {
+  const id = callNative("getClientId");
+  if (id) return id;
+  try {
+    let v = localStorage.getItem("clientId");
+    if (!v) { v = "web-" + Math.random().toString(36).slice(2, 10); localStorage.setItem("clientId", v); }
+    return v;
+  } catch (e) { return "web-test"; }
+}
+async function api(path, method = "GET", body = null) {
+  const res = await fetch(CONFIG.BASE_URL + path, {
+    method,
+    headers: { "Content-Type": "application/json", "X-Client-Id": clientId() },
+    body: body ? JSON.stringify(body) : (method === "POST" ? "{}" : undefined),
+  });
+  let json = null;
+  try { json = await res.json(); } catch (e) {}
+  if (!res.ok) { const err = new Error((json && json.message) || "요청 실패"); err.status = res.status; throw err; }
+  return json.data;
+}
+
+/* 브라우저 테스트용 가짜 데이터 (?mock) — API 명세서 6장 예시와 같은 값 */
+let mockMission = { missionId: "m001", sensorIds: ["sensor 01", "sensor 02", "sensor 03", "sensor 04", "sensor 05"],
+  distinctCount: 5, goal: 5, state: "completed", averageDistanceMeters: 85.0, reward: { grade: "advanced", quantity: 1 } };
+async function mockApi(path, method) {
+  if (path === "/mission/current") return JSON.parse(JSON.stringify(mockMission));
+  if (path === "/mission/next" && method === "POST") {
+    if (mockMission.state !== "completed") { const e = new Error("이전 미션 미완료"); e.status = 409; throw e; }
+    mockMission = { missionId: "m002", sensorIds: [], distinctCount: 0, goal: 5, state: "collecting", averageDistanceMeters: null, reward: null };
+    return { missionId: "m002", distinctCount: 0, goal: 5, state: "collecting" };
+  }
+}
+const request = (p, m, b) => MOCK ? mockApi(p, m, b) : api(p, m, b);
+
+const GRADE = {
+  basic:    { name: "일반 영양제",   plus: 10, rule: "평균 거리 50m 미만" },
+  advanced: { name: "고급 영양제",   plus: 20, rule: "평균 거리 50m 이상 100m 미만" },
+  premium:  { name: "최고급 영양제", plus: 30, rule: "평균 거리 100m 이상" },
+};
+const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function render(m) {
+  const done = !!m && m.state === "completed";
+  const goal = (m && m.goal) || 5;
+
+  $("heroIcon").textContent = done ? "🎉" : "🌱";
+  $("heroTitle").textContent = !m ? "진행 중인 미션이 없어요" : done ? "미션 완료!" : "미션 진행 중";
+  $("heroSub").textContent = !m ? "식물 메인에서 수집을 시작해 보세요"
+    : done ? "서로 다른 센서 5개를 모두 모았어요" : `센서를 ${goal - m.distinctCount}개 더 모아야 해요`;
+
+  $("progress").textContent = m ? `${m.distinctCount} / ${goal}` : `- / ${goal}`;
+  $("distance").innerHTML = m && m.averageDistanceMeters != null
+    ? `${Math.round(m.averageDistanceMeters)}<small>m</small>` : "-";
+
+  const r = m && m.reward;
+  const g = r && GRADE[r.grade];
+  $("bottle").className = "bottle " + (r ? r.grade : "");
+  $("rewardText").textContent = g ? `${g.name} ${r.quantity || 1}개 획득` : done ? "보상 확인 중" : "아직 없어요";
+  $("rewardSub").textContent = g ? `${g.rule} · 사용하면 성장도 +${g.plus}` : "센서 5개를 모으면 영양제를 받아요";
+
+  const ids = (m && m.sensorIds) || [];
+  $("sensorList").innerHTML = ids.length
+    ? ids.map(id => `<li>${escapeHtml(id)}</li>`).join("")
+    : `<li class="empty">아직 인정된 센서가 없어요</li>`;
+
+  // 미션 미완료 시 다음 미션 버튼 비활성화 (API 명세서 9.4)
+  $("btnNext").disabled = !done;
+}
+
+let toastTimer;
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 1800);
+}
+
+async function refresh() {
+  try { render(await request("/mission/current")); }
+  catch (e) {
+    if (e.status === 404) render(null);
+    else { render(null); toast("서버에 연결할 수 없어요"); }
+  }
+}
+
+let busy = false;
+$("btnNext").onclick = async () => {
+  if (busy) return; busy = true;
+  try {
+    await request("/mission/next", "POST");
+    toast("새 미션을 시작했어요! 0 / 5");
+    setTimeout(() => {
+      if (callNative("openCollection") === null && !NATIVE) location.href = "collection.html" + (MOCK ? "?mock" : "");
+      else refresh();
+    }, 700);
+  } catch (e) {
+    toast(e.status === 409 ? "아직 미션이 끝나지 않았어요" : "다음 미션을 시작하지 못했어요");
+    refresh();
+  } finally { busy = false; }
+};
+$("btnHome").onclick = () => { if (NATIVE) callNative("finishScreen"); else location.href = "home.html" + (MOCK ? "?mock" : ""); };
+$("btnBack").onclick = $("btnHome").onclick;
+
+// 앱이 완료를 알려 주면 다시 조회
+window.onMissionCompleted = refresh;
+
+refresh();
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+</script>
+
+
+</body></html>
