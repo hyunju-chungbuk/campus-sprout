@@ -69,17 +69,30 @@
 
   /* ---------- 환경 칩 ---------- */
   .env { position: absolute; left: 16px; z-index: 4; }
-  #chipTemp { top: 332px; }
-  #chipCo2  { top: 368px; }
+ #chipTemp { top: 112px; left: auto; right: 18px; } 
+ #chipCo2  { top: 148px; left: auto; right: 18px; }
   .chip { padding: 5px 12px; border-radius: 12px; background: var(--chip-bg); color: #fff; font-size: 12.5px; font-weight: 700; }
 
   /* ---------- 식물 (풍성한 11잎 레이어드 UI) ---------- */
-  #plantWrap {
-    position: absolute; left: 50%; bottom: 196px; width: 320px; height: 340px;
-    transform: translateX(-50%); z-index: 2;
-    filter: drop-shadow(0 8px 12px rgba(42, 68, 24, 0.22));
-  }
-  #plant { width: 100%; height: 100%; overflow: visible; }
+  
+#plantWrap {
+  position: absolute;
+  left: 50%;
+  bottom: 196px;
+  width: 320px;
+  height: 340px;
+  transform: translateX(-50%);
+  z-index: 2;
+  filter: drop-shadow(0 7px 10px rgba(42, 68, 24, 0.18));
+}
+
+#plant {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+
   
   #plantBody {
     transform-origin: 150px 236px;
@@ -219,6 +232,24 @@
     color: #fff; font-size: 13px; text-align: center; opacity: 0; pointer-events: none; transition: opacity .25s;
   }
   #toast.show { opacity: 1; }
+  /* ---------- 도감 시트 ---------- */
+#bookSheet {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 21; background: #fff;
+  border-radius: 22px 22px 0 0; padding: 20px 20px calc(24px + env(safe-area-inset-bottom, 0px));
+  transform: translateY(100%); transition: transform .25s;
+}
+#app.book-open #dim { display: block; }
+#app.book-open #bookSheet { transform: none; }
+#bookSheet h3 { font-size: 16px; color: #3A4A2A; margin-bottom: 14px; }
+.book-item {
+  display: flex; align-items: center; gap: 14px; padding: 14px 16px; margin-bottom: 10px;
+  border-radius: 14px; border: 2px solid #E6DDB8; background: #FFFBEA; color: #3A4A2A;
+}
+.book-item.locked { opacity: .45; filter: grayscale(1); }
+.book-icon { font-size: 30px; }
+.book-item b { display: block; font-size: 15px; }
+.book-item small { font-size: 12px; color: #7A8760; }
+#bookClose { width: 100%; padding: 12px; border: 0; background: none; color: #7A8760; font-size: 14px; }
 </style>
 </head>
 <body>
@@ -248,19 +279,8 @@
     <div class="label">도감</div>
   </div>
 
-  <!-- 우측: 일일 보상 / 센서 지도 -->
-  <div class="side r1">
-    <button class="icon-btn" id="btnDaily" aria-label="일일 보상">
-      <svg viewBox="0 0 24 24"><rect x="3.5" y="8" width="17" height="4" rx="1"/><path d="M5 12v8h14v-8M12 8v12"/><path d="M12 8C9 8 8 4.5 10 4s2 4 2 4Zm0 0c3 0 4-3.500 2-4s-2 4-2 4Z"/></svg>
-    </button>
-    <div class="label">일일 보상</div>
-  </div>
-  <div class="side r2">
-    <button class="icon-btn" id="btnMap" aria-label="센서 지도">
-      <svg viewBox="0 0 24 24"><path d="M12 21s-6.500-6.200-6.500-11A6.500 6.500 0 0 1 18.500 10C18.500 14.800 12 21 12 21Z"/><circle cx="12" cy="10" r="2.300"/></svg>
-    </button>
-    <div class="label">센서 지도</div>
-  </div>
+
+
 
   <!-- 환경 칩 -->
   <div class="env chip" id="chipTemp">온도 -</div>
@@ -268,164 +288,166 @@
 
   <!-- 식물 (총 11장 잎으로 풍성하게 레이어드된 관엽식물 SVG) -->
   <div id="plantWrap" class="growing">
-    <svg id="plant" viewBox="0 0 300 310">
-      <defs>
-        <linearGradient id="potGrad" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stop-color="#E39B6D"/>
-          <stop offset="55%" stop-color="#D28252"/>
-          <stop offset="100%" stop-color="#B5673A"/>
-        </linearGradient>
-        <linearGradient id="rimGrad" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stop-color="#EEA97C"/>
-          <stop offset="50%" stop-color="#DF9161"/>
-          <stop offset="100%" stop-color="#C27446"/>
-        </linearGradient>
-        <linearGradient id="stemGrad" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0%" stop-color="#5B9842"/>
-          <stop offset="100%" stop-color="#3E6E2B"/>
-        </linearGradient>
-      </defs>
 
-      <!-- 바닥 그림자 -->
-      <ellipse cx="150" cy="296" rx="78" ry="11" fill="rgba(35, 58, 20, 0.25)"/>
+<svg id="plant" viewBox="0 0 300 310">
+  <defs>
+    <linearGradient id="potGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#D9956A"/>
+      <stop offset="50%" stop-color="#C87D50"/>
+      <stop offset="100%" stop-color="#AD633E"/>
+    </linearGradient>
+    <linearGradient id="rimGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#E6A27A"/>
+      <stop offset="50%" stop-color="#D58B60"/>
+      <stop offset="100%" stop-color="#BE7449"/>
+    </linearGradient>
+    <linearGradient id="stemGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#4B8239"/>
+      <stop offset="50%" stop-color="#659C47"/>
+      <stop offset="100%" stop-color="#396A2D"/>
+    </linearGradient>
+    <linearGradient id="leafGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#8CCB65"/>
+      <stop offset="100%" stop-color="#4E923D"/>
+    </linearGradient>
+    <linearGradient id="leafDark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#579748"/>
+      <stop offset="100%" stop-color="#326B30"/>
+    </linearGradient>
+  </defs>
 
-      <!-- 화분 본체 -->
-      <path d="M86 242 L214 242 L200 290 C198 295 193 298 187 298 L113 298 C107 298 102 295 100 290 Z" fill="url(#potGrad)"/>
-      <path d="M87 245 L213 245 L211 252 L89 252 Z" fill="rgba(95, 45, 20, 0.22)"/>
-      <!-- 화분 윗 테두리 -->
-      <rect x="78" y="226" width="144" height="20" rx="10" fill="url(#rimGrad)"/>
-      <!-- 흙 -->
-      <ellipse cx="150" cy="233" rx="64" ry="9" fill="#6E4E32"/>
-      <path d="M102 235 C118 224, 182 224, 198 235 C184 241, 116 241, 102 235 Z" fill="#85603F"/>
-      <circle cx="120" cy="234" r="2.2" fill="#A58260"/>
-      <circle cx="178" cy="235" r="1.8" fill="#5A3E26"/>
-      <circle cx="164" cy="232" r="1.5" fill="#A58260"/>
+  <ellipse cx="150" cy="296" rx="76" ry="9" fill="rgba(35,58,20,.22)"/>
 
-      <!-- 식물 본체 -->
-      <g id="plantBody">
-        <g id="plantSway">
+  <path d="M86 242 L214 242 L200 290 Q197 298 187 298 L113 298 Q103 298 100 290 Z" fill="url(#potGrad)"/>
+  <path d="M89 246 H211 L209 252 H91 Z" fill="rgba(95,45,20,.15)"/>
+  <rect x="78" y="226" width="144" height="20" rx="8" fill="url(#rimGrad)"/>
+  <ellipse cx="150" cy="233" rx="64" ry="9" fill="#60442F"/>
+  <path d="M102 234 Q150 226 198 234 Q179 241 121 239 Z" fill="#79563A"/>
 
-          <!-- ================= 1. 뒤쪽(배경) 잎 레이어 (깊이감용 짙은 녹색) ================= -->
-          <!-- 뒤쪽 왼쪽 하단 잎 (#1) -->
-          <g class="leaf back L d1 grown-only" style="transform-origin:148px 206px">
-            <path class="blade" d="M148 206 C122 174, 72 174, 52 198 C78 218, 122 220, 148 206 Z" fill="#448236"/>
-            <path d="M144 205 Q104 195 62 198" stroke="#62A350" stroke-width="1.8" fill="none" stroke-linecap="round"/>
-          </g>
-          <!-- 뒤쪽 오른쪽 하단 잎 (#2) -->
-          <g class="leaf back R d1 grown-only" style="transform-origin:152px 202px">
-            <path class="blade" d="M152 202 C178 170, 228 170, 248 194 C222 214, 178 216, 152 202 Z" fill="#4A8A3B"/>
-            <path d="M156 201 Q196 191 238 194" stroke="#68AA55" stroke-width="1.8" fill="none" stroke-linecap="round"/>
-          </g>
-          <!-- 뒤쪽 왼쪽 상단 잎 (#3) -->
-          <g class="leaf back L d3 grown-only" style="transform-origin:149px 142px">
-            <path class="blade" d="M149 142 C128 104, 84 96, 64 116 C82 142, 122 148, 149 142 Z" fill="#4E8E3E"/>
-            <path d="M145 140 Q110 124 72 118" stroke="#6EB05B" stroke-width="1.8" fill="none" stroke-linecap="round"/>
-          </g>
-          <!-- 뒤쪽 오른쪽 상단 잎 (#4) -->
-          <g class="leaf back R d3 grown-only" style="transform-origin:151px 136px">
-            <path class="blade" d="M151 136 C172 98, 216 90, 236 110 C218 136, 178 142, 151 136 Z" fill="#539543"/>
-            <path d="M155 134 Q190 118 228 112" stroke="#73B660" stroke-width="1.8" fill="none" stroke-linecap="round"/>
-          </g>
+  <g id="plantBody">
+    <g id="plantSway">
 
-          <!-- ================= 2. 줄기 & 곁가지 ================= -->
-          <!-- 하단 메인 줄기 (새싹 단계에서도 표시) -->
-          <path d="M150 234 Q147 195 150 154" stroke="url(#stemGrad)" stroke-width="9" fill="none" stroke-linecap="round"/>
-          <!-- 상단 메인 줄기 & 작은 곁가지 (성장/개화 단계) -->
-          <g class="grown-only">
-            <path d="M150 156 Q153 112 150 68" stroke="url(#stemGrad)" stroke-width="7.5" fill="none" stroke-linecap="round"/>
-            <path d="M149 188 Q128 182 116 184" stroke="#4C8436" stroke-width="4.5" fill="none" stroke-linecap="round"/>
-            <path d="M151 180 Q172 174 184 176" stroke="#4C8436" stroke-width="4.5" fill="none" stroke-linecap="round"/>
-            <path d="M150 118 Q134 106 122 104" stroke="#55903D" stroke-width="4" fill="none" stroke-linecap="round"/>
-          </g>
-
-          <!-- ================= 3. 앞쪽(전경) 잎 레이어 (생기 있는 밝은 톤 + 잎맥) ================= -->
-          <!-- 앞쪽 왼쪽 최하단 잎 (#5) -->
-          <g class="leaf front L d2 grown-only" style="transform-origin:148px 216px">
-            <path class="blade" d="M148 216 C116 198, 66 208, 46 232 C78 244, 122 236, 148 216 Z" fill="#5E9E47"/>
-            <path d="M143 217 Q100 218 55 230" stroke="#89C96C" stroke-width="2.2" fill="none" stroke-linecap="round"/>
-            <path d="M112 219 L98 211 M92 222 L79 216" stroke="#89C96C" stroke-width="1.4" fill="none" stroke-linecap="round"/>
-          </g>
-          <!-- 앞쪽 오른쪽 최하단 잎 (#6) -->
-          <g class="leaf front R d2 grown-only" style="transform-origin:152px 212px">
-            <path class="blade" d="M152 212 C184 194, 234 204, 254 228 C222 240, 178 232, 152 212 Z" fill="#65A64D"/>
-            <path d="M157 213 Q200 214 245 226" stroke="#92D175" stroke-width="2.2" fill="none" stroke-linecap="round"/>
-            <path d="M188 215 L202 207 M208 218 L221 212" stroke="#92D175" stroke-width="1.4" fill="none" stroke-linecap="round"/>
-          </g>
-
-          <!-- 앞쪽 왼쪽 중간 메인 잎 (#7 - 새싹 때도 유지) -->
-          <g class="leaf front L d1" style="transform-origin:148px 172px">
-            <path class="blade" d="M148 172 C116 142, 64 146, 42 174 C72 196, 120 192, 148 172 Z" fill="#6FB255"/>
-            <path d="M143 172 Q98 164 51 173" stroke="#9EE07E" stroke-width="2.4" fill="none" stroke-linecap="round"/>
-            <path d="M112 169 L98 159 M90 169 L77 161" stroke="#9EE07E" stroke-width="1.5" fill="none" stroke-linecap="round"/>
-          </g>
-          <!-- 앞쪽 오른쪽 중간 메인 잎 (#8 - 새싹 때도 유지) -->
-          <g class="leaf front R d1" style="transform-origin:152px 164px">
-            <path class="blade" d="M152 164 C184 134, 236 138, 258 166 C228 188, 180 184, 152 164 Z" fill="#79BC5E"/>
-            <path d="M157 164 Q202 156 249 165" stroke="#A8E888" stroke-width="2.4" fill="none" stroke-linecap="round"/>
-            <path d="M188 161 L202 151 M210 161 L223 153" stroke="#A8E888" stroke-width="1.5" fill="none" stroke-linecap="round"/>
-          </g>
-
-          <!-- 앞쪽 왼쪽 상단 잎 (#9) -->
-          <g class="leaf front L d3 grown-only" style="transform-origin:149px 124px">
-            <path class="blade" d="M149 124 C122 96, 78 100, 60 122 C84 142, 124 140, 149 124 Z" fill="#82C566"/>
-            <path d="M145 123 Q108 116 68 122" stroke="#B2EE94" stroke-width="2.1" fill="none" stroke-linecap="round"/>
-          </g>
-          <!-- 앞쪽 오른쪽 상단 잎 (#10) -->
-          <g class="leaf front R d3 grown-only" style="transform-origin:151px 118px">
-            <path class="blade" d="M151 118 C178 90, 222 94, 240 116 C216 136, 176 134, 151 118 Z" fill="#8BCE6E"/>
-            <path d="M155 117 Q192 110 232 116" stroke="#BCF59E" stroke-width="2.1" fill="none" stroke-linecap="round"/>
-          </g>
-
-          <!-- 꼭대기 어린 새순 잎 (#11 - 새싹 때도 작게 보임) -->
-          <g class="leaf front top" style="transform-origin:150px 92px">
-            <path class="blade" d="M150 92 C164 68, 194 66, 208 82 C192 98, 166 100, 150 92 Z" fill="#98D87A"/>
-            <path d="M153 91 Q178 82 200 83" stroke="#C8FCA9" stroke-width="1.9" fill="none" stroke-linecap="round"/>
-          </g>
-
-          <!-- ================= 4. 개화 꽃 + 작은 꽃봉오리 ================= -->
-          <g id="flower" transform="translate(150 64)">
-            <!-- 옆 작은 꽃봉오리 -->
-            <g transform="translate(-26 24) rotate(-28)">
-              <path d="M0 10 Q4 2 8 6" stroke="#4E8538" stroke-width="3.5" fill="none" stroke-linecap="round"/>
-              <path d="M0 0 C-7 -8, -6 -20, 0 -22 C6 -20, 7 -8, 0 0 Z" fill="#FF9EB5"/>
-              <path d="M0 0 C-5 -6, -4 -15, 0 -17 C4 -15, 5 -6, 0 0 Z" fill="#FFC9D7" transform="rotate(18)"/>
-              <path d="M-6 2 Q0 7 6 2 L0 -2 Z" fill="#4E8538"/>
-            </g>
-
-            <!-- 메인 꽃송이 -->
-            <path d="M-12 8 Q0 16 12 8 L0 2 Z" fill="#4E8538"/>
-            <g fill="#FF9EB5">
-              <path d="M0 0 C-14 -14, -12 -36, 0 -38 C12 -36, 14 -14, 0 0 Z"/>
-              <path d="M0 0 C-14 -14, -12 -36, 0 -38 C12 -36, 14 -14, 0 0 Z" transform="rotate(72)"/>
-              <path d="M0 0 C-14 -14, -12 -36, 0 -38 C12 -36, 14 -14, 0 0 Z" transform="rotate(144)"/>
-              <path d="M0 0 C-14 -14, -12 -36, 0 -38 C12 -36, 14 -14, 0 0 Z" transform="rotate(216)"/>
-              <path d="M0 0 C-14 -14, -12 -36, 0 -38 C12 -36, 14 -14, 0 0 Z" transform="rotate(288)"/>
-            </g>
-            <g fill="#FFC4D3">
-              <path d="M0 0 C-9 -10, -8 -24, 0 -26 C8 -24, 9 -10, 0 0 Z" transform="rotate(36)"/>
-              <path d="M0 0 C-9 -10, -8 -24, 0 -26 C8 -24, 9 -10, 0 0 Z" transform="rotate(108)"/>
-              <path d="M0 0 C-9 -10, -8 -24, 0 -26 C8 -24, 9 -10, 0 0 Z" transform="rotate(180)"/>
-              <path d="M0 0 C-9 -10, -8 -24, 0 -26 C8 -24, 9 -10, 0 0 Z" transform="rotate(252)"/>
-              <path d="M0 0 C-9 -10, -8 -24, 0 -26 C8 -24, 9 -10, 0 0 Z" transform="rotate(324)"/>
-            </g>
-            <circle r="10.5" fill="#F6B93B"/>
-            <circle r="8.5" fill="#FAD36B"/>
-            <circle cx="-3" cy="-2.5" r="2.2" fill="#FFF7D6"/>
-          </g>
-
-          <!-- ================= 5. 온도 상태 이펙트 ================= -->
-          <g class="fx-hot">
-            <path d="M234 92 C234 92 227 102 227 107 A7 7 0 0 0 241 107 C241 102 234 92 234 92 Z" fill="#6EC2F7" stroke="#fff" stroke-width="1.5"/>
-            <path d="M64 114 C64 114 59 121 59 125 A5 5 0 0 0 69 125 C69 121 64 114 64 114 Z" fill="#6EC2F7" stroke="#fff" stroke-width="1.5"/>
-          </g>
-          <g class="fx-cold" stroke="#E8F8FF" stroke-width="2" stroke-linecap="round">
-            <path d="M74 102 V114 M68 108 H80 M70 104 L78 112 M78 104 L70 112"/>
-            <path d="M224 88 V98 M219 93 H229 M221 90 L227 96 M227 90 L221 96"/>
-          </g>
-
-        </g>
+      <!-- 뒤쪽 잎 -->
+      <g class="leaf back L d1 grown-only" style="transform-origin:148px 207px">
+        <path class="blade" d="M148 207 C130 185 100 166 76 177 C61 184 65 204 82 215 C104 226 132 218 148 207 Z" fill="url(#leafDark)"/>
+        <path d="M145 207 Q108 196 77 183" stroke="#80B66A" stroke-width="1.5" fill="none" stroke-linecap="round"/>
       </g>
-    </svg>
+
+      <g class="leaf back R d1 grown-only" style="transform-origin:152px 201px">
+        <path class="blade" d="M152 201 C170 179 194 157 216 165 C235 172 233 192 218 204 C199 218 172 211 152 201 Z" fill="#3F8138"/>
+        <path d="M156 201 Q192 184 222 173" stroke="#77B365" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <g class="leaf back L d3 grown-only" style="transform-origin:148px 143px">
+        <path class="blade" d="M148 143 C135 120 119 91 99 96 C79 100 78 119 91 135 C105 150 130 151 148 143 Z" fill="#477F39"/>
+        <path d="M145 142 Q119 119 99 103" stroke="#78AD5E" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <g class="leaf back R d3 grown-only" style="transform-origin:151px 132px">
+        <path class="blade" d="M151 132 C169 109 190 86 207 97 C223 108 215 126 202 138 C185 151 166 143 151 132 Z" fill="#4D8D3C"/>
+        <path d="M155 132 Q182 109 208 101" stroke="#82B96A" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <!-- 줄기와 가지 -->
+      <path d="M150 235 C145 213 154 193 150 171 C147 148 154 125 150 91" stroke="url(#stemGrad)" stroke-width="7" fill="none" stroke-linecap="round"/>
+
+      <g class="grown-only">
+        <path d="M150 195 Q128 177 107 168" stroke="#528A3C" stroke-width="4" fill="none" stroke-linecap="round"/>
+        <path d="M151 183 Q176 169 194 160" stroke="#528A3C" stroke-width="4" fill="none" stroke-linecap="round"/>
+        <path d="M151 147 Q130 127 117 112" stroke="#528A3C" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+        <path d="M150 126 Q171 110 181 94" stroke="#528A3C" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <!-- 아래쪽 잎 -->
+      <g class="leaf front L d2 grown-only" style="transform-origin:148px 215px">
+        <path class="blade" d="M148 215 C127 203 96 195 74 209 C59 219 71 239 94 241 C116 242 136 226 148 215 Z" fill="#579A43"/>
+        <path d="M144 216 Q111 220 76 224" stroke="#9AD47B" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <g class="leaf front R d2 grown-only" style="transform-origin:152px 211px">
+        <path class="blade" d="M152 211 C177 196 207 192 227 205 C244 217 231 236 209 238 C187 239 166 224 152 211 Z" fill="#65A94D"/>
+        <path d="M156 212 Q194 216 231 220" stroke="#A5DF86" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <!-- 왼쪽 중간 잎 -->
+      <g class="leaf front L d1" style="transform-origin:148px 174px">
+        <path class="blade" d="M148 174 C126 156 96 132 72 143 C52 152 59 174 78 187 C101 201 129 187 148 174 Z" fill="url(#leafGrad)"/>
+        <path d="M144 174 Q106 165 67 151" stroke="#B7E99B" stroke-width="2" fill="none" stroke-linecap="round"/>
+        <path d="M111 165 L97 151 M91 162 L79 153" stroke="#A9DB89" stroke-width="1.2" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <!-- 오른쪽 중간 잎 -->
+      <g class="leaf front R d1" style="transform-origin:152px 163px">
+        <path class="blade" d="M152 163 C177 145 204 120 225 134 C243 146 232 166 213 178 C193 190 169 175 152 163 Z" fill="#76B95A"/>
+        <path d="M157 162 Q193 152 230 140" stroke="#B5E994" stroke-width="2" fill="none" stroke-linecap="round"/>
+        <path d="M190 152 L202 139 M211 147 L221 139" stroke="#A4D985" stroke-width="1.2" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <!-- 왼쪽 위 잎 -->
+      <g class="leaf front L d3 grown-only" style="transform-origin:149px 127px">
+        <path class="blade" d="M149 127 C130 109 110 87 92 97 C76 106 84 125 99 137 C117 149 136 137 149 127 Z" fill="#79BD5C"/>
+        <path d="M145 127 Q120 113 92 103" stroke="#B6E89A" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <!-- 오른쪽 위 잎 -->
+      <g class="leaf front R d3 grown-only" style="transform-origin:151px 117px">
+        <path class="blade" d="M151 117 C169 99 192 79 208 90 C224 101 215 119 201 130 C183 142 165 128 151 117 Z" fill="#87C968"/>
+        <path d="M155 117 Q183 101 211 96" stroke="#C4F0A6" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <!-- 꼭대기 새순 -->
+      <g class="leaf front top" style="transform-origin:150px 94px">
+        <path class="blade" d="M150 99 C146 81 151 60 165 52 C181 60 183 79 171 91 C164 97 156 99 150 99 Z" fill="#9BD77A"/>
+        <path d="M152 94 Q161 76 165 57" stroke="#D0F6B6" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <!-- 꽃과 꽃봉오리 -->
+      <g id="flower" transform="translate(150 64)">
+        <g transform="translate(-24 24) rotate(-24)">
+          <path d="M0 8 Q4 2 8 5" stroke="#4E8538" stroke-width="3" fill="none" stroke-linecap="round"/>
+          <path d="M0 0 C-8 -8 -6 -19 0 -22 C7 -18 7 -8 0 0 Z" fill="#FF9EB5"/>
+          <path d="M-5 1 Q0 5 5 1 L0 -3 Z" fill="#4E8538"/>
+        </g>
+
+        <g fill="#F59BB2">
+          <ellipse cx="0" cy="-17" rx="9" ry="19"/>
+          <ellipse cx="0" cy="-17" rx="9" ry="19" transform="rotate(72)"/>
+          <ellipse cx="0" cy="-17" rx="9" ry="19" transform="rotate(144)"/>
+          <ellipse cx="0" cy="-17" rx="9" ry="19" transform="rotate(216)"/>
+          <ellipse cx="0" cy="-17" rx="9" ry="19" transform="rotate(288)"/>
+        </g>
+
+        <g fill="#FFC6D4">
+          <ellipse cx="0" cy="-13" rx="5.5" ry="13" transform="rotate(36)"/>
+          <ellipse cx="0" cy="-13" rx="5.5" ry="13" transform="rotate(108)"/>
+          <ellipse cx="0" cy="-13" rx="5.5" ry="13" transform="rotate(180)"/>
+          <ellipse cx="0" cy="-13" rx="5.5" ry="13" transform="rotate(252)"/>
+          <ellipse cx="0" cy="-13" rx="5.5" ry="13" transform="rotate(324)"/>
+        </g>
+
+        <circle r="9" fill="#F5BD42"/>
+        <circle r="6.5" fill="#FFDB79"/>
+        <circle cx="-2" cy="-2" r="1.8" fill="#FFF7D6"/>
+      </g>
+
+      <!-- 고온 효과 -->
+      <g class="fx-hot">
+        <path d="M232 91 C232 91 225 101 225 106 A7 7 0 0 0 239 106 C239 101 232 91 232 91 Z" fill="#6EC2F7" stroke="#fff" stroke-width="1.5"/>
+        <path d="M67 116 C67 116 62 123 62 127 A5 5 0 0 0 72 127 C72 123 67 116 67 116 Z" fill="#6EC2F7" stroke="#fff" stroke-width="1.5"/>
+      </g>
+
+      <!-- 저온 효과 -->
+      <g class="fx-cold" stroke="#E8F8FF" stroke-width="2" stroke-linecap="round">
+        <path d="M74 102 V114 M68 108 H80 M70 104 L78 112 M78 104 L70 112"/>
+        <path d="M224 88 V98 M219 93 H229 M221 90 L227 96 M227 90 L221 96"/>
+      </g>
+
+    </g>
+  </g>
+</svg>
+
+ 
+
   </div>
 
   <!-- 성장도 -->
@@ -461,7 +483,12 @@
     <button class="grade" data-grade="premium"><span>최고급 영양제<small>성장도 +30</small></span><span data-cnt="premium">0개</span></button>
     <button id="sheetClose">닫기</button>
   </div>
-
+  <!-- 도감 시트 -->
+<div id="bookSheet">
+  <h3>식물 도감</h3>
+  <div id="bookList"></div>
+  <button id="bookClose">닫기</button>
+</div>
   <div id="toast"></div>
 </div>
 
@@ -470,8 +497,6 @@ const CONFIG = {
   BASE_URL: "http://10.0.2.2:5000/api/v1",
   BLOOM_AT: 80,
   SPROUT_UNTIL: 30,
-  TEMP: { hotAt: 28, coldAt: 10 },
-  CO2:  { goodBelow: 1000, badFrom: 2000 },
 };
 
 const NATIVE = window.Android || null;
@@ -605,7 +630,7 @@ $("btnNutri").onclick = () => {
   if (!((n.basic || 0) + (n.advanced || 0) + (n.premium || 0))) return toast("가진 영양제가 없어요");
   app.classList.add("sheet-open");
 };
-const closeSheet = () => app.classList.remove("sheet-open");
+const closeSheet = () => app.classList.remove("sheet-open", "book-open");
 $("dim").onclick = closeSheet; $("sheetClose").onclick = closeSheet;
 document.querySelectorAll(".grade").forEach(btn => btn.onclick = () => act(async () => {
   const grade = btn.dataset.grade; closeSheet();
@@ -617,8 +642,23 @@ document.querySelectorAll(".grade").forEach(btn => btn.onclick = () => act(async
 $("btnCollect").onclick = () => callNative("openCollection") ?? toast("수집 화면은 앱에서 열려요");
 $("btnMission").onclick = () => callNative("openMission")    ?? toast("미션 화면은 앱에서 열려요");
 $("btnMap").onclick     = () => callNative("openSensorMap")  ?? toast("센서 지도는 준비 중이에요");
-$("btnBook").onclick    = () => toast("도감은 준비 중이에요");
-$("btnDaily").onclick   = () => toast("일일 보상은 준비 중이에요");
+const BOOK = [
+  { icon: "🌱", name: "새싹",        desc: `성장도 0 ~ ${CONFIG.SPROUT_UNTIL - 1}`,               from: 0 },
+  { icon: "🪴", name: "자라는 식물",  desc: `성장도 ${CONFIG.SPROUT_UNTIL} ~ ${CONFIG.BLOOM_AT - 1}`, from: CONFIG.SPROUT_UNTIL },
+  { icon: "🌸", name: "활짝 핀 꽃",   desc: `성장도 ${CONFIG.BLOOM_AT} 이상`,                       from: CONFIG.BLOOM_AT },
+];
+function renderBook() {
+  const g = state ? state.growth : 0;
+  $("bookList").innerHTML = BOOK.map(b => {
+    const open = g >= b.from;
+    return `<div class="book-item ${open ? "" : "locked"}">
+      <span class="book-icon">${open ? b.icon : "🔒"}</span>
+      <div><b>${open ? b.name : "???"}</b><small>${open ? b.desc : "아직 만나지 못했어요"}</small></div>
+    </div>`;
+  }).join("");
+}
+$("btnBook").onclick = () => { renderBook(); app.classList.add("book-open"); };
+$("bookClose").onclick = closeSheet;
 $("btnBack").onclick    = () => callNative("finishScreen")   ?? history.back();
 
 setCollecting(MOCK || !!callNative("isCollecting"));
