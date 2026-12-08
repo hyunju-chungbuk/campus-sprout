@@ -11,9 +11,12 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import com.example.blescanner.collection.SensorScanner
+import com.example.blescanner.data.api.PUBLIC_UPLOAD_INTERVAL_MILLIS
+import com.example.blescanner.data.api.PublicSensorUploader
 import com.example.blescanner.location.BleSensorIdentity
 import com.example.blescanner.location.SensorObservation
 import com.example.blescanner.location.VisitSensorProtocol
@@ -41,13 +44,17 @@ class SensorBleClient(private val context: Context) : SensorScanner {
     override var onScanFailed: (() -> Unit)? = null
 
     private val httpClient = HttpApiClient()
+    private val publicSensorUploader = PublicSensorUploader(
+        elapsedMillis = SystemClock::elapsedRealtime,
+        logFailure = { Log.w("SensorBleClient", it) }
+    )
     private val visitServiceUuid = ParcelUuid.fromString(VisitSensorProtocol.SERVICE_UUID)
 
-    private val androidId: String by lazy {
+    private val androidId: String? by lazy {
         Settings.Secure.getString(
             context.contentResolver,
             Settings.Secure.ANDROID_ID
-        ) ?: "UNKNOWN_DEVICE"
+        )
     }
 
     /*
@@ -116,7 +123,10 @@ class SensorBleClient(private val context: Context) : SensorScanner {
 
                 // 공용 포맷(0x181A): Local name 과 길이를 확인하고 정규화한 유효 측정값만 전달한다.
                 SensorDataParser.parseAdvertisement(localName, visitPayload, scanResult.rssi, knownMac)
-                    ?.let { reading -> onReading?.invoke(reading) }
+                    ?.let { reading ->
+                        onReading?.invoke(reading)
+                        if (deviceName != "Opensrc_team7") publicSensorUploader.send(reading, androidId)
+                    }
 
                 // 아래는 기존 공용 서버 업로드 경로 (Opensrc_team7, MAC 별 2초 제한). 그대로 유지한다.
 
@@ -124,7 +134,7 @@ class SensorBleClient(private val context: Context) : SensorScanner {
 
                 val sensorData = SensorDataParser.parse(
                     bytes = payload,
-                    sender = androidId,
+                    sender = androidId ?: "UNKNOWN_DEVICE",
                     sensorName = deviceName,
                     macAddress = macAddress,
                     teamKey = teamKey
@@ -152,7 +162,7 @@ class SensorBleClient(private val context: Context) : SensorScanner {
                     ] ?: 0L
 
                 if (
-                    currentTime - lastTime < 2000
+                    currentTime - lastTime < PUBLIC_UPLOAD_INTERVAL_MILLIS
                 ) {
                     return
                 }
