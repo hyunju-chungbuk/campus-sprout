@@ -4,10 +4,13 @@ import android.app.Application
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
+import com.example.blescanner.AppConfig
 import com.example.blescanner.SensorBleClient
 import com.example.blescanner.data.ClientIdStore
 import com.example.blescanner.data.SharedPreferencesStore
+import com.example.blescanner.data.api.OkHttpCampusApi
 import com.example.blescanner.location.FusedLocationSource
 import com.example.blescanner.location.InMemoryVisitRepository
 import com.example.blescanner.location.VisitCoordinator
@@ -19,6 +22,18 @@ import com.example.blescanner.location.VisitCoordinator
 class CollectionViewModel(application: Application) : AndroidViewModel(application) {
     val clientIds = ClientIdStore(SharedPreferencesStore(application))
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val api = OkHttpCampusApi(AppConfig.serverBaseUrl, clientIds::get)
+    private val worker = ExecutorBackendWorker(log = { Log.w(TAG, it) })
+    private val backend = ServerCollectionBackend(
+        api = api,
+        campusApi = api,
+        sessionStore = SharedPreferencesStore(application, "campus_collection"),
+        worker = worker,
+        main = { task -> mainHandler.post(task) },
+        log = { Log.d(TAG, it) }
+    )
+
     private val scanner = SensorBleClient(application)
     private var controllerRef: CollectionController? = null
     private val visits = VisitCoordinator(
@@ -28,13 +43,21 @@ class CollectionViewModel(application: Application) : AndroidViewModel(applicati
         { status -> controllerRef?.onVisitStatus(status) }
     )
 
-    val controller = CollectionController(scanner, visits, HandlerScheduler()).also { controllerRef = it }
+    val controller = CollectionController(scanner, visits, HandlerScheduler(mainHandler), backend)
+        .also { controllerRef = it }
 
     override fun onCleared() {
         controller.shutdown()
+        // 종료 flush(남은 배치 + API-04)는 이미 큐에 들어갔고, shutdown 은 그것을 끝까지 실행한다.
+        worker.shutdown()
         scanner.onObservation = null
+        scanner.onReading = null
         scanner.onScanFailed = null
         scanner.listener = null
+    }
+
+    private companion object {
+        const val TAG = "CollectionBackend"
     }
 }
 

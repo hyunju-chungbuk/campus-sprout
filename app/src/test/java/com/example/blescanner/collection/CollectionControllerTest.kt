@@ -1,5 +1,6 @@
 package com.example.blescanner.collection
 
+import com.example.blescanner.SensorReading
 import com.example.blescanner.bridge.CollectionError
 import com.example.blescanner.bridge.CollectionPhase
 import com.example.blescanner.bridge.CollectionState
@@ -159,13 +160,34 @@ class CollectionControllerTest {
         assertTrue(scripts.none { it.endsWith("window.onMissionCompleted();") })
     }
 
-    @Test fun readingsOnlyWhileCollecting() {
+    @Test fun allMeasurementsRejectedShowsNotice() {
         val c = newController()
-        c.onReading("sensor 01", 20.0, 500, -60)
-        assertTrue(scripts.none { "onSensorReading" in it })
         c.start()
-        c.onReading("sensor 01", 20.0, 500, -60)
+        backend.listener!!.onMeasurementsRejected()
+        assertEquals("일부 측정값이 거부됐어요", notices().last())
+        assertEquals(CollectionState(CollectionPhase.COLLECTING), c.state) // 오류 상태로 바꾸지 않는다
+    }
+
+    @Test fun zeroTemperatureFaultGoesToBackendButNotToScreen() {
+        val c = newController()
+        c.start()
+        val fault = SensorReading("sensor 31", 0.0, 700, 0L, humidity = 0.0, rssi = -70, temperatureFault = true)
+        scanner.onReading?.invoke(fault)
+        assertTrue(scripts.none { "onSensorReading" in it }) // 화면에 0°C 를 보이지 않는다
+        assertEquals(listOf(fault), backend.readings) // CO₂ 는 서버로 보낸다
+        assertTrue(notices().none { it == "센서를 찾지 못했어요" })
+    }
+
+    @Test fun readingsOnlyWhileCollectingGoToScreenAndBackend() {
+        val c = newController()
+        val reading = SensorReading("sensor 01", 20.0, 500, 0L, rssi = -60)
+        scanner.onReading?.invoke(reading)
+        assertTrue(scripts.none { "onSensorReading" in it })
+        assertTrue(backend.readings.isEmpty())
+        c.start()
+        scanner.onReading?.invoke(reading)
         assertEquals(1, scripts.count { "onSensorReading" in it })
+        assertEquals(listOf(reading), backend.readings)
     }
 
     private fun argumentsOf(function: String): List<String> =
@@ -178,6 +200,7 @@ class CollectionControllerTest {
 
     private class FakeScanner : SensorScanner {
         override var onObservation: ((SensorObservation) -> Unit)? = null
+        override var onReading: ((SensorReading) -> Unit)? = null
         override var onScanFailed: (() -> Unit)? = null
         override var isScanning = false
         var failStart = false
@@ -202,8 +225,10 @@ class CollectionControllerTest {
         var starts = 0
         var stops = 0
         var listener: CollectionBackend.Listener? = null
+        val readings = mutableListOf<SensorReading>()
         override fun start(listener: CollectionBackend.Listener) { starts++; this.listener = listener }
         override fun stop() { stops++ }
+        override fun record(reading: SensorReading) { readings += reading }
     }
 
     private class ManualScheduler : Scheduler {

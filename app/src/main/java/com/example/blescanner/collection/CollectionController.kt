@@ -1,5 +1,6 @@
 package com.example.blescanner.collection
 
+import com.example.blescanner.SensorReading
 import com.example.blescanner.bridge.CollectionError
 import com.example.blescanner.bridge.CollectionPhase
 import com.example.blescanner.bridge.CollectionState
@@ -14,6 +15,8 @@ import com.example.blescanner.location.VisitStatus
 /** 컨트롤러가 보는 BLE 스캔 (SensorBleClient 가 구현). */
 interface SensorScanner {
     var onObservation: ((SensorObservation) -> Unit)?
+    /** 정규화된 유효 측정값 (공용 BLE 포맷). */
+    var onReading: ((SensorReading) -> Unit)?
     var onScanFailed: (() -> Unit)?
     val isScanning: Boolean
     fun startScan(): Boolean
@@ -34,6 +37,8 @@ interface CollectionBackend {
      * 호출한 쪽을 막으면 안 된다.
      */
     fun stop()
+    /** 수집 중 받은 유효 측정값. 메인 스레드에서 호출된다. */
+    fun record(reading: SensorReading)
 
     interface Listener {
         /** 콜백은 메인 스레드에서 호출된다. */
@@ -48,6 +53,8 @@ interface CollectionBackend {
          * 수집 중 후보가 늘었을 때와, 수집 종료 시 후보가 모자라 완료 요청을 보내지 않았을 때 호출된다.
          */
         fun onMissionProgress(collected: Int, goal: Int)
+        /** API-03 배치의 측정값이 모두 거부됨 (다시 보내지 않음). */
+        fun onMeasurementsRejected()
     }
 }
 
@@ -109,10 +116,15 @@ class CollectionController(
         override fun onMissionProgress(collected: Int, goal: Int) {
             run(JsCallbacks.setNoticeScript(Notices.sensorsCollected(collected, goal)))
         }
+
+        override fun onMeasurementsRejected() {
+            run(JsCallbacks.setNoticeScript(Notices.MEASUREMENTS_REJECTED))
+        }
     }
 
     init {
         scanner.onObservation = ::onObservation
+        scanner.onReading = ::onReading
         scanner.onScanFailed = { if (state.phase == CollectionPhase.COLLECTING) stop(CollectionError.BLUETOOTH_OFF) }
     }
 
@@ -165,11 +177,17 @@ class CollectionController(
         js = null
     }
 
-    /** BLE 모듈이 정규화된 유효 측정값마다 호출한다. */
-    fun onReading(sensorId: String, temperatureC: Double, co2Ppm: Int, rssi: Int?) {
+    /**
+     * BLE 모듈이 정규화된 유효 측정값마다 호출한다: 화면(onSensorReading)과 서버 배치로 보낸다.
+     * 온도 0 오류(opensrc3·4)인 값은 화면에 0°C 가 보이지 않게 onSensorReading 을 건너뛰고 서버로만 보낸다.
+     */
+    fun onReading(reading: SensorReading) {
         if (!isCollecting) return
         markSensorSeen()
-        run(JsCallbacks.sensorReadingScript(sensorId, temperatureC, co2Ppm, rssi))
+        if (!reading.temperatureFault) {
+            run(JsCallbacks.sensorReadingScript(reading.sensorId, reading.temperatureC, reading.co2Ppm, reading.rssi))
+        }
+        backend?.record(reading)
     }
 
     fun onVisitStatus(status: VisitStatus) {

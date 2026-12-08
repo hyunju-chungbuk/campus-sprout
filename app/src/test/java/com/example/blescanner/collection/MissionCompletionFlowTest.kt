@@ -160,6 +160,7 @@ class MissionCompletionFlowTest {
                 else -> Unit
             }
         }
+        override fun record(reading: com.example.blescanner.SensorReading) {}
         /** API-03 측정값 응답: 후보 수만 알린다. */
         fun onBatchResponse(distinctCount: Int) {
             listener?.onMissionProgress(distinctCount, MissionTracker.GOAL)
@@ -188,6 +189,7 @@ class MissionCompletionFlowTest {
 
     private class NoScanner : SensorScanner {
         override var onObservation: ((SensorObservation) -> Unit)? = null
+        override var onReading: ((com.example.blescanner.SensorReading) -> Unit)? = null
         override var onScanFailed: (() -> Unit)? = null
         override var isScanning = false
         override fun startScan(): Boolean { isScanning = true; return true }
