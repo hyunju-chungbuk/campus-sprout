@@ -1,6 +1,8 @@
 package com.example.blescanner.bridge
 
+import com.example.blescanner.collection.CollectionReport
 import com.example.blescanner.location.VisitStatus
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** JS 브리지 계약의 수집 상태. */
@@ -63,6 +65,7 @@ object Notices {
  */
 object JsCallbacks {
     const val ON_COLLECTION_STATE = "onCollectionState"
+    const val ON_COLLECTION_REPORT = "onCollectionReport"
     const val ON_SENSOR_READING = "onSensorReading"
     const val ON_VISIT_STATE = "onVisitState"
     const val ON_MISSION_COMPLETED = "onMissionCompleted"
@@ -92,7 +95,28 @@ object JsCallbacks {
     fun visitStateJson(status: VisitWireStatus): String =
         JSONObject().put("status", status.wire).toString()
 
+    fun collectionReportJson(report: CollectionReport): String {
+        val sensors = report.sensors?.map {
+            JSONObject().put("sensorId", it.sensorId).put("enabled", it.enabled)
+        }?.let { JSONArray(it) }
+        val batches = report.batches.map {
+            JSONObject()
+                .put("batchId", it.batchId)
+                .put("status", it.status.wire)
+                .put("accepted", it.accepted ?: JSONObject.NULL)
+                .put("rejected", it.rejected ?: JSONObject.NULL)
+        }
+        return JSONObject()
+            .put("sensors", sensors ?: JSONObject.NULL)
+            .put("sensorLookupFailed", report.sensorLookupFailed)
+            .put("batches", JSONArray(batches))
+            .toString()
+    }
+
     // ---- WebView.evaluateJavascript 에 넘길 스크립트 ----
+
+    fun collectionReportScript(report: CollectionReport): String =
+        call(ON_COLLECTION_REPORT, jsonArgument(collectionReportJson(report)))
 
     fun collectionStateScript(state: CollectionState): String =
         call(ON_COLLECTION_STATE, jsonArgument(collectionStateJson(state)))

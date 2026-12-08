@@ -25,6 +25,7 @@ interface BridgeHost {
  * 계약 메서드: getClientId, startCollection, stopCollection, getCollectionState.
  * web/home.html 이 쓰는 추가 메서드: isCollecting, openCollection, openMission, openSensorMap,
  * finishScreen, getBaseUrl 및 API-04 확인용 getSessionCloseState.
+ * 수집 화면은 getCollectionReport와 refreshRegisteredSensors로 센서 목록과 전송 결과를 확인한다.
  * JavascriptInterface 메서드는 백그라운드 스레드에서 실행되므로 화면·컨트롤러를 건드리는 일은
  * 메인 스레드로 넘긴다.
  */
@@ -54,6 +55,14 @@ class WebAppBridge(
 
     @JavascriptInterface
     fun getSessionCloseState(): String = controller.sessionCloseState.wire
+
+    @JavascriptInterface
+    fun getCollectionReport(): String = JsCallbacks.collectionReportJson(controller.report)
+
+    @JavascriptInterface
+    fun refreshRegisteredSensors() {
+        main.post { controller.refreshRegisteredSensors() }
+    }
 
     // ---- web/home.html 용 (계약 외) ----
 

@@ -260,7 +260,8 @@ def submit_batch(db, client_id, session_id, batch_id, request_hash, payload):
         raise BatchError(409, "이미 완료된 미션입니다.")
 
     try:
-        earliest = max(datetime.fromisoformat(session[1]), datetime.fromisoformat(mission_started_at))
+        session_started_at = datetime.fromisoformat(session[1])
+        earliest = max(session_started_at, datetime.fromisoformat(mission_started_at))
         if earliest.tzinfo is None:
             raise ValueError("Collection timestamps must have a timezone")
     except (TypeError, ValueError) as error:
@@ -313,5 +314,5 @@ def submit_batch(db, client_id, session_id, batch_id, request_hash, payload):
         [(session_id, batch_id, *reading) for reading in readings],
     )
     if readings and state == "collecting":
-        refresh_environment(db, client_id, session_id, now, latest)
+        refresh_environment(db, client_id, session_id, session_started_at, batch_id, now, latest)
     return _with_rejection_details(response, payload["measurements"])

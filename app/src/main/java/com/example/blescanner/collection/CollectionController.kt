@@ -8,6 +8,7 @@ import com.example.blescanner.bridge.JsCallbacks
 import com.example.blescanner.bridge.JsSink
 import com.example.blescanner.bridge.Notices
 import com.example.blescanner.bridge.VisitWireStatus
+import com.example.blescanner.data.api.SensorInfo
 import com.example.blescanner.location.SensorObservation
 import com.example.blescanner.location.VisitCoordinator
 import com.example.blescanner.location.VisitStatus
@@ -36,6 +37,7 @@ enum class SessionCloseState(val wire: String) {
 /** 수집 1회의 서버 쪽 처리 (세션, 배치, 완료 요청). */
 interface CollectionBackend {
     fun start(listener: Listener)
+    fun refreshRegisteredSensors(listener: Listener) {}
     /**
      * 남은 배치를 보내고, API-05·API-01 로 고른 5개로 완료 요청(API-03)을 보낸 뒤 세션을 닫는다(API-04).
      * 호출한 쪽을 막으면 안 된다.
@@ -63,6 +65,8 @@ interface CollectionBackend {
         fun onMissionProgress(collected: Int, goal: Int)
         /** API-03 배치의 측정값이 모두 거부됨 (다시 보내지 않음). */
         fun onMeasurementsRejected()
+        fun onRegisteredSensors(sensors: List<SensorInfo>?) {}
+        fun onBatchDelivery(delivery: BatchDelivery) {}
     }
 }
 
@@ -82,6 +86,9 @@ class CollectionController(
     @Volatile var js: JsSink? = null
 
     @Volatile var state: CollectionState = CollectionState.IDLE
+        private set
+
+    @Volatile var report = CollectionReport()
         private set
 
     private var lastVisit: VisitWireStatus? = null
@@ -132,6 +139,15 @@ class CollectionController(
         override fun onMeasurementsRejected() {
             run(JsCallbacks.setNoticeScript(Notices.MEASUREMENTS_REJECTED))
         }
+
+        override fun onRegisteredSensors(sensors: List<SensorInfo>?) {
+            publishReport(report.copy(sensors = sensors?.toList() ?: report.sensors, sensorLookupFailed = sensors == null))
+        }
+
+        override fun onBatchDelivery(delivery: BatchDelivery) {
+            val previous = report.batches.filterNot { it.batchId == delivery.batchId }
+            publishReport(report.copy(batches = (listOf(delivery) + previous).take(RECENT_BATCH_LIMIT)))
+        }
     }
 
     init {
@@ -162,12 +178,17 @@ class CollectionController(
             publish(CollectionState(CollectionPhase.IDLE, CollectionError.BLUETOOTH_OFF), forceNotice = true)
             return
         }
+        publishReport(report.copy(batches = emptyList()))
         publish(CollectionState(CollectionPhase.COLLECTING))
         scheduler.cancel(visitTick)
         scheduler.postDelayed(VISIT_TICK_MILLIS, visitTick)
         scheduler.cancel(noSensorCheck)
         scheduler.postDelayed(noSensorTimeoutMillis, noSensorCheck)
         backend?.start(backendListener)
+    }
+
+    fun refreshRegisteredSensors() {
+        backend?.refreshRegisteredSensors(backendListener)
     }
 
     /** 사용자 정지: 로컬 스캔은 바로 끝나고, 백엔드는 백그라운드에서 flush → 완료 요청 → 세션 종료를 한다. */
@@ -261,6 +282,11 @@ class CollectionController(
         if (error != null && (forceNotice || error != previous.error)) run(JsCallbacks.setNoticeScript(Notices.forError(error)))
     }
 
+    private fun publishReport(newReport: CollectionReport) {
+        report = newReport
+        run(JsCallbacks.collectionReportScript(newReport))
+    }
+
     private fun run(script: String) {
         js?.run(script)
     }
@@ -268,5 +294,6 @@ class CollectionController(
     companion object {
         const val VISIT_TICK_MILLIS = 1_000L
         const val NO_SENSOR_TIMEOUT_MILLIS = 30_000L
+        private const val RECENT_BATCH_LIMIT = 30
     }
 }

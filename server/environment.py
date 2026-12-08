@@ -14,7 +14,7 @@ def _category(value, lower, upper):
     return "high"
 
 
-def refresh_environment(db, client_id, session_id, now, latest):
+def refresh_environment(db, client_id, session_id, session_started_at, batch_id, now, latest):
     game_state = db.execute(
         "SELECT environment_updated_at FROM game_states WHERE client_id = ?", (client_id,)
     ).fetchone()
@@ -27,8 +27,18 @@ def refresh_environment(db, client_id, session_id, now, latest):
             previous = datetime.fromisoformat(last_update)
         except ValueError:
             previous = None
-        if previous is not None and previous.tzinfo is not None:
-            if datetime.fromisoformat(now) - previous < UPDATE_INTERVAL:
+        if (
+            previous is not None
+            and previous.tzinfo is not None
+            and previous >= session_started_at
+            and datetime.fromisoformat(now) - previous < UPDATE_INTERVAL
+        ):
+            # A prior session's last update can have the same stored timestamp as this session's start.
+            if db.execute(
+                """SELECT 1 FROM measurement_batches
+                   WHERE session_id = ? AND batch_id != ? AND accepted > 0 LIMIT 1""",
+                (session_id, batch_id),
+            ).fetchone() is not None:
                 return
 
     # API-03 stores canonical UTC text. Removing Z keeps whole seconds before their fractions.
