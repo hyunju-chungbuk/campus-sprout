@@ -24,7 +24,7 @@ interface BridgeHost {
  *
  * 계약 메서드: getClientId, startCollection, stopCollection, getCollectionState.
  * web/home.html 이 쓰는 추가 메서드: isCollecting, openCollection, openMission, openSensorMap,
- * finishScreen, getBaseUrl(더 이상 필요 없지만 해가 없어 남겨 둠).
+ * finishScreen, getBaseUrl 및 API-04 확인용 getSessionCloseState.
  * JavascriptInterface 메서드는 백그라운드 스레드에서 실행되므로 화면·컨트롤러를 건드리는 일은
  * 메인 스레드로 넘긴다.
  */
@@ -52,6 +52,9 @@ class WebAppBridge(
     @JavascriptInterface
     fun getCollectionState(): String = JsCallbacks.collectionStateJson(controller.state)
 
+    @JavascriptInterface
+    fun getSessionCloseState(): String = controller.sessionCloseState.wire
+
     // ---- web/home.html 용 (계약 외) ----
 
     @JavascriptInterface
@@ -72,7 +75,7 @@ class WebAppBridge(
         main.post { host.finishScreen() }
     }
 
-    /** 더 이상 화면에서 쓰지 않지만 기존 페이지 호환을 위해 남겨 둔다. */
+    /** 게임 화면과 Native 가 같은 Flask 주소를 사용하도록 제공한다. */
     @JavascriptInterface
     fun getBaseUrl(): String = AppConfig.serverBaseUrl
 

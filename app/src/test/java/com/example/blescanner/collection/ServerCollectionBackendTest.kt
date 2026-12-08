@@ -204,20 +204,21 @@ class ServerCollectionBackendTest {
         assertEquals(http.batches[0], http.batches[1])
     }
 
-    @Test fun fiveDistinctSensorsDuringCollectionOnlyReportProgress() {
-        campus.candidates = five
+    @Test fun sixDistinctSensorsDuringCollectionOnlyReportProgress() {
+        val candidates = five + "sensor 06"
+        campus.candidates = candidates
         backend.start(listener)
-        for ((count, id) in five.withIndex()) {
+        for ((count, id) in candidates.withIndex()) {
             backend.record(reading(id, 20.0, 500, -60))
             http.batchResults += ApiResult.Success(BatchResponse(1, 0, count + 1, false))
             worker.tick()
         }
-        http.batchResults += ApiResult.Success(BatchResponse(0, 0, 5, false))
+        http.batchResults += ApiResult.Success(BatchResponse(0, 0, 6, false))
         worker.tick() // 늘지 않으면 다시 알리지 않는다
         assertTrue(http.batches.all { JSONObject(it.second).isNull("completion") })
         assertEquals(0, campus.missionCalls) // 수집 중에는 API-05 를 부르지 않는다
         assertEquals(0, listener.completed)
-        assertEquals(listOf(1 to 5, 2 to 5, 3 to 5, 4 to 5, 5 to 5), listener.progress)
+        assertEquals((1..6).map { it to 5 }, listener.progress)
     }
 
     @Test fun stopFlushesBatchThenSubmitsCompletionThenCloses() {
@@ -267,6 +268,52 @@ class ServerCollectionBackendTest {
         assertEquals(listOf("start", "API-05", "batch:cs1", "batch:cs1", "close:cs1"), http.calls)
         assertEquals(http.batches[0], http.batches[1])
         assertEquals(1, listener.completed)
+    }
+
+    @Test fun approvedMissionKeepsSessionUntilCloseRetryIsConfirmed() {
+        campus.candidates = five
+        backend.start(listener)
+        http.closeResults += ApiResult.NetworkError(IOException("offline"))
+        http.closeResults += ApiResult.HttpError(409, "이미 종료된 세션입니다.")
+        http.onClose = {
+            assertEquals(SessionCloseState.CLOSING, backend.sessionCloseState)
+            assertEquals(1, listener.completed)
+        }
+
+        backend.stop()
+        assertEquals(SessionCloseState.RETRY, backend.sessionCloseState)
+        assertEquals("cs1", store.getString("collection_session_id"))
+        assertEquals(1, listener.closeFinished)
+
+        backend.retryClose(listener)
+        assertEquals(SessionCloseState.CLOSED, backend.sessionCloseState)
+        assertEquals("", store.getString("collection_session_id"))
+        assertEquals(2, listener.closeFinished)
+        assertEquals(listOf("start", "API-05", "batch:cs1", "close:cs1", "close:cs1"), http.calls)
+    }
+
+    @Test fun pendingFinalBatchIsNotDiscardedBeforeRetry() {
+        backend.start(listener)
+        backend.record(reading("sensor 01", 20.0, 500, -60))
+        repeat(ServerCollectionBackend.FLUSH_ATTEMPTS) {
+            http.batchResults += ApiResult.NetworkError(IOException("offline"))
+        }
+
+        backend.stop()
+        assertEquals(SessionCloseState.RETRY, backend.sessionCloseState)
+        assertFalse("close:cs1" in http.calls)
+        backend.retryClose(listener)
+        assertEquals(SessionCloseState.CLOSED, backend.sessionCloseState)
+        assertEquals(1, http.batches.distinct().size)
+        assertEquals("close:cs1", http.calls.last())
+    }
+
+    @Test fun pendingSessionFromPreviousProcessCanBeClosed() {
+        store.putString("collection_session_id", "saved")
+        assertEquals(SessionCloseState.RETRY, backend.sessionCloseState)
+        backend.retryClose(listener)
+        assertEquals(listOf("close:saved"), http.calls)
+        assertEquals(SessionCloseState.CLOSED, backend.sessionCloseState)
     }
 
     @Test fun rejectedCompletionIsNotResent() {
@@ -378,6 +425,7 @@ class ServerCollectionBackendTest {
         val batchResults = ArrayDeque<ApiResult<BatchResponse>>()
         val closeResults = ArrayDeque<ApiResult<Unit>>()
         var nextSession = "cs1"
+        var onClose: (() -> Unit)? = null
 
         override fun startSession(): ApiResult<String> {
             calls += "start"
@@ -395,6 +443,7 @@ class ServerCollectionBackendTest {
 
         override fun closeSession(sessionId: String): ApiResult<Unit> {
             calls += "close:$sessionId"
+            onClose?.invoke()
             return closeResults.removeFirstOrNull() ?: ApiResult.Success(Unit)
         }
     }
@@ -451,12 +500,14 @@ class ServerCollectionBackendTest {
         var recovered = 0
         var startFailures = 0
         var completed = 0
+        var closeFinished = 0
         val progress = mutableListOf<Pair<Int, Int>>()
         var rejectionNotices = 0
         override fun onServerError() { errors++ }
         override fun onServerRecovered() { recovered++ }
         override fun onStartFailed() { startFailures++ }
         override fun onMissionCompleted() { completed++ }
+        override fun onSessionCloseFinished() { closeFinished++ }
         override fun onMissionProgress(collected: Int, goal: Int) { progress += collected to goal }
         override fun onMeasurementsRejected() { rejectionNotices++ }
     }

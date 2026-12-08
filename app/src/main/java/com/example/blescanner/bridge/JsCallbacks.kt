@@ -40,7 +40,9 @@ object Notices {
     const val MEASUREMENTS_REJECTED = "일부 측정값이 거부됐어요"
 
     /** 미션 진행 상황. 예: "센서 3/5개 수집됨". */
-    fun sensorsCollected(collected: Int, goal: Int): String = "센서 $collected/${goal}개 수집됨"
+    fun sensorsCollected(collected: Int, goal: Int): String =
+        if (collected < goal) "센서 $collected/${goal}개 수집됨"
+        else "후보 센서 ${collected}개 · 종료 후 ${goal}개 검증"
 
     fun forError(error: CollectionError): String = when (error) {
         CollectionError.PERMISSION_DENIED -> PERMISSION_DENIED

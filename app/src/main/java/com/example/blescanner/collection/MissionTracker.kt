@@ -112,6 +112,8 @@ class MissionCompletionPlanner(
             is ApiResult.NetworkError -> return Outcome.Failed(result)
         }
         if (mission.isCompleted) return Outcome.Planned(tracker.plan(mission, emptyList()))
+        val candidateCount = mission.sensorIds.distinct().size
+        if (candidateCount < MissionTracker.GOAL) return Outcome.Planned(CompletionPlan.Wait(candidateCount))
         // 서버는 미션별로 좌표를 고정하고 그 좌표로 D 를 검증하므로 API-01 을 지금 다시 읽는다.
         val sensors = when (val result = api.fetchSensors()) {
             is ApiResult.Success -> result.data

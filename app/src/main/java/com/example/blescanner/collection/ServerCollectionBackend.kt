@@ -88,6 +88,14 @@ class ServerCollectionBackend(
     /** 센서별 마지막 측정값. 다음 배치에 들어간다. */
     private val latest = LinkedHashMap<String, Received>()
     @Volatile private var accepting = false
+    @Volatile private var closingSession = false
+
+    override val sessionCloseState: SessionCloseState
+        get() = when {
+            closingSession -> SessionCloseState.CLOSING
+            storedSessionId() != null -> SessionCloseState.RETRY
+            else -> SessionCloseState.CLOSED
+        }
     /** 메인 스레드(start/stop)에서만 다룬다. */
     private var stopRepeat: (() -> Unit)? = null
 
@@ -135,11 +143,20 @@ class ServerCollectionBackend(
         stopRepeat = worker.repeat(BATCH_INTERVAL_MILLIS) { tick() }
     }
 
-    override fun stop() {
+    override fun stop() = scheduleClose()
+
+    override fun retryClose(listener: CollectionBackend.Listener) = scheduleClose(listener)
+
+    private fun scheduleClose(retryListener: CollectionBackend.Listener? = null) {
+        if (closingSession) return
+        closingSession = true
         accepting = false
         stopRepeat?.invoke()
         stopRepeat = null
-        worker.execute { flushAndClose() }
+        worker.execute {
+            if (retryListener != null) listener = retryListener
+            flushAndClose()
+        }
     }
 
     /** 정규화된 유효 측정값. 센서별로 마지막 값만 남긴다. */
@@ -191,19 +208,7 @@ class ServerCollectionBackend(
             return
         }
         log("API-02 409: 이전 세션 $stale 을 닫고 다시 시작")
-        when (val closed = api.closeSession(stale)) {
-            is ApiResult.NetworkError -> {
-                reportError("API-04 네트워크 오류: ${closed.cause}")
-                return
-            }
-            is ApiResult.HttpError -> if (closed.code >= 500) {
-                reportError("API-04 ${closed.code} ${closed.message}")
-                return
-            }
-            is ApiResult.Success -> Unit
-        }
-        // 닫혔거나(200) 이미 없거나 닫힌 세션(404/409)이면 저장값을 지우고 다시 만든다.
-        clearStoredSession()
+        if (!confirmSessionClose(stale)) return
         when (val retry = api.startSession()) {
             is ApiResult.Success -> onSessionOpened(retry.data)
             is ApiResult.NetworkError -> reportError("API-02 네트워크 오류: ${retry.cause}")
@@ -309,7 +314,7 @@ class ServerCollectionBackend(
     }
 
     /** 수집 종료 시 완료 판단: 미뤄지면 같은 요청을 [FLUSH_ATTEMPTS] 번까지 다시 보낸다. */
-    private fun finishMission() {
+    private fun finishMission(): Boolean {
         var outcome = flow.finish()
         var attempt = 1
         while (outcome == MissionOutcome.RetryLater && attempt < FLUSH_ATTEMPTS && sessionId != null) {
@@ -331,35 +336,52 @@ class ServerCollectionBackend(
             MissionOutcome.LookupFailed -> reportError("API-05/API-01 조회 실패: 완료 요청을 보내지 못함")
             MissionOutcome.Waiting, MissionOutcome.AlreadyCompleted -> Unit
         }
+        return outcome != MissionOutcome.RetryLater && outcome != MissionOutcome.LookupFailed
     }
 
     /** 수집 종료: 남은 배치 flush → 완료 판단·요청 → API-04. */
-    internal fun flushAndClose() {
-        val session = sessionId
-        if (session != null) {
-            for (attempt in 1..FLUSH_ATTEMPTS) {
-                if (pendingBatch == null && !hasReadings()) break
-                sendMeasurements()
-                if (sessionId == null) break
-            }
-            if (sessionId != null) finishMission()
-            if (rejectedCount > 0) log("세션 $session 에서 거부된 측정값 ${rejectedCount}개")
-            when (val closed = api.closeSession(session)) {
-                is ApiResult.Success -> {
-                    log("API-04 세션 종료 $session")
-                    clearStoredSession()
+    private fun flushAndClose() {
+        val target = listener
+        try {
+            val session = sessionId ?: storedSessionId()
+            if (sessionId != null) {
+                for (attempt in 1..FLUSH_ATTEMPTS) {
+                    if (pendingBatch == null && !hasReadings()) break
+                    sendMeasurements()
+                    if (sessionId == null) break
                 }
-                is ApiResult.HttpError ->
-                    // 404/409: 이미 없거나 닫힌 세션. 5xx 면 다음 시작 때 409 로 정리한다.
-                    if (closed.code < 500) clearStoredSession() else log("API-04 ${closed.code}")
-                is ApiResult.NetworkError -> log("API-04 네트워크 오류, 다음 시작 때 정리: ${closed.cause}")
+                if (sessionId != null) {
+                    if (pendingBatch != null || hasReadings() || !finishMission()) return
+                }
+            }
+            if (session != null && !confirmSessionClose(session)) return
+            sessionId = null
+            pendingBatch = null
+            pendingCompletion = null
+            listener = null
+            synchronized(lock) { latest.clear() }
+        } finally {
+            closingSession = false
+            main { target?.onSessionCloseFinished() }
+        }
+    }
+
+    /** API-04 가 세션 종료, 미존재 또는 이미 종료됨을 확인한 경우만 저장 ID 를 지운다. */
+    private fun confirmSessionClose(session: String): Boolean {
+        when (val result = api.closeSession(session)) {
+            is ApiResult.Success -> Unit
+            is ApiResult.HttpError -> if (result.code != 404 && result.code != 409) {
+                reportError("API-04 ${result.code} ${result.message}")
+                return false
+            }
+            is ApiResult.NetworkError -> {
+                reportError("API-04 네트워크 오류: ${result.cause}")
+                return false
             }
         }
-        sessionId = null
-        pendingBatch = null
-        pendingCompletion = null
-        listener = null
-        synchronized(lock) { latest.clear() }
+        clearStoredSession()
+        log("API-04 세션 종료 확인 $session")
+        return true
     }
 
     /**
