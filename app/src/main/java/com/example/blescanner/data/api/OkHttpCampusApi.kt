@@ -29,7 +29,11 @@ open class OkHttpCampusApi(
         execute(post("/collection/sessions/${encode(sessionId)}/measurements", body), CampusJson::parseBatch)
 
     override fun closeSession(sessionId: String): ApiResult<Unit> =
-        execute(post("/collection/sessions/${encode(sessionId)}/close", EMPTY_BODY)) { }
+        execute(post("/collection/sessions/${encode(sessionId)}/close", EMPTY_BODY)) { data ->
+            if (data.getString("state") != "closed" || data.getString("sessionId") != sessionId) {
+                throw JSONException("API-04 did not confirm the requested session was closed")
+            }
+        }
 
     private fun encode(segment: String): String =
         java.net.URLEncoder.encode(segment, "UTF-8").replace("+", "%20")

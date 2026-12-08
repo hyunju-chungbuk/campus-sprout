@@ -29,7 +29,11 @@ interface Scheduler {
     fun cancel(task: Runnable)
 }
 
-/** 수집 1회의 서버 쪽 처리 (세션, 배치, 완료 요청). feature/ble 의 서버 백엔드가 구현한다. */
+enum class SessionCloseState(val wire: String) {
+    CLOSED("closed"), OPEN("open"), CLOSING("closing"), RETRY("retry")
+}
+
+/** 수집 1회의 서버 쪽 처리 (세션, 배치, 완료 요청). */
 interface CollectionBackend {
     fun start(listener: Listener)
     /**
@@ -37,6 +41,8 @@ interface CollectionBackend {
      * 호출한 쪽을 막으면 안 된다.
      */
     fun stop()
+    val sessionCloseState: SessionCloseState get() = SessionCloseState.CLOSED
+    fun retryClose(listener: Listener) = stop()
     /** 수집 중 받은 유효 측정값. 메인 스레드에서 호출된다. */
     fun record(reading: SensorReading)
 
@@ -48,6 +54,8 @@ interface CollectionBackend {
         fun onStartFailed()
         /** 서버가 API-03 완료 요청을 승인함. */
         fun onMissionCompleted()
+        /** API-04 시도를 마치고 종료 상태를 다시 조회할 수 있음. */
+        fun onSessionCloseFinished() {}
         /**
          * 미션 진행 상황: 서버가 인정한 후보 [collected] 개 / [goal] 개.
          * 수집 중 후보가 늘었을 때와, 수집 종료 시 후보가 모자라 완료 요청을 보내지 않았을 때 호출된다.
@@ -105,12 +113,16 @@ class CollectionController(
         }
 
         override fun onStartFailed() {
-            if (state.phase == CollectionPhase.COLLECTING) stopLocal(CollectionError.SERVER_ERROR)
+            if (isCollecting) stop(CollectionError.SERVER_ERROR)
         }
 
         override fun onMissionCompleted() {
             run(JsCallbacks.missionCompletedScript())
             run(JsCallbacks.setNoticeScript(Notices.MISSION_COMPLETED))
+        }
+
+        override fun onSessionCloseFinished() {
+            publish(state)
         }
 
         override fun onMissionProgress(collected: Int, goal: Int) {
@@ -129,10 +141,12 @@ class CollectionController(
     }
 
     val isCollecting: Boolean get() = state.phase == CollectionPhase.COLLECTING
+    val sessionCloseState: SessionCloseState
+        get() = if (isCollecting) SessionCloseState.OPEN else backend?.sessionCloseState ?: SessionCloseState.CLOSED
 
     /** BLE + 위치 + 서버 세션을 시작한다. 권한과 블루투스는 미리 확인되어 있어야 한다. */
     fun start() {
-        if (isCollecting) {
+        if (sessionCloseState != SessionCloseState.CLOSED) {
             publish(state) // 새로 붙은 페이지가 현재 상태를 따라잡게 한다
             return
         }
@@ -159,11 +173,16 @@ class CollectionController(
     /** 사용자 정지: 로컬 스캔은 바로 끝나고, 백엔드는 백그라운드에서 flush → 완료 요청 → 세션 종료를 한다. */
     fun stop(error: CollectionError? = null) {
         if (!isCollecting) {
-            if (error != null) publish(CollectionState(CollectionPhase.IDLE, error), forceNotice = true)
+            if (error != null) {
+                publish(CollectionState(CollectionPhase.IDLE, error), forceNotice = true)
+            } else if (sessionCloseState == SessionCloseState.RETRY) {
+                backend?.retryClose(backendListener)
+                publish(state)
+            }
             return
         }
-        stopLocal(error)
         backend?.stop()
+        stopLocal(error)
     }
 
     /** 시작 전에 발견한 문제 (권한 거부, 블루투스 꺼짐) 를 알린다. */

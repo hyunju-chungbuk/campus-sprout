@@ -118,21 +118,23 @@ class MissionCompletionFlowTest {
         for (count in 1..5) backend.onBatchResponse(count)
         assertTrue(sender.sent.isEmpty())
         assertTrue(scripts.none { "onMissionCompleted" in it })
-        assertTrue(scripts.last().contains("setNotice(\"센서 5/5개 수집됨\")"))
+        assertTrue(scripts.last().contains("setNotice(\"후보 센서 5개 · 종료 후 5개 검증\")"))
 
+        val beforeStop = scripts.size
         controller.stop()
         assertEquals(1, scripts.count { it == "if (typeof window.onMissionCompleted === 'function') window.onMissionCompleted();" })
-        assertTrue(scripts.last().contains("setNotice(\"미션 완료!\")"))
+        assertTrue(scripts.drop(beforeStop).any { it.contains("setNotice(\"미션 완료!\")") })
         assertEquals(five, sender.sent.single().sensorIds)
     }
 
     @Test fun stopWithFourCandidatesShowsProgressNotice() {
         api.candidates = five.take(4)
         val (controller, _, scripts) = startController()
+        val beforeStop = scripts.size
         controller.stop()
         assertTrue(sender.sent.isEmpty())
         assertTrue(scripts.none { "onMissionCompleted" in it })
-        assertTrue(scripts.last().contains("setNotice(\"센서 4/5개 수집됨\")"))
+        assertTrue(scripts.drop(beforeStop).any { it.contains("setNotice(\"센서 4/5개 수집됨\")") })
     }
 
     private fun startController(): Triple<CollectionController, FakeBackend, MutableList<String>> {

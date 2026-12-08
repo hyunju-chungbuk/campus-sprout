@@ -119,6 +119,13 @@ class OkHttpCollectionApiTest {
         assertEquals("{}", request.body.readUtf8())
     }
 
+    @Test fun closeSessionRejectsSuccessWithoutMatchingClosedState() {
+        server.enqueue(json(200, """{"status":"OK","data":{"sessionId":"cs001","state":"collecting"}}"""))
+        server.enqueue(json(200, """{"status":"OK","data":{"sessionId":"other","state":"closed"}}"""))
+        assertTrue(api.closeSession("cs001") is ApiResult.NetworkError)
+        assertTrue(api.closeSession("cs001") is ApiResult.NetworkError)
+    }
+
     @Test fun serverErrorAndBrokenConnection() {
         server.enqueue(json(503, """{"status":"ERROR","message":"측정 배치를 저장하지 못했습니다.","data":null}"""))
         assertEquals(ApiResult.HttpError(503, "측정 배치를 저장하지 못했습니다."), api.sendBatch("cs001", "{}"))
