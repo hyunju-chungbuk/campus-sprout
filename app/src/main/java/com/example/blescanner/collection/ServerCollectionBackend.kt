@@ -7,6 +7,7 @@ import com.example.blescanner.data.api.BatchJson
 import com.example.blescanner.data.api.CampusApi
 import com.example.blescanner.data.api.CollectionApi
 import com.example.blescanner.data.api.RejectedMeasurement
+import com.example.blescanner.data.api.SensorInfo
 import com.example.blescanner.data.api.TimedReading
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -143,6 +144,10 @@ class ServerCollectionBackend(
         stopRepeat = worker.repeat(BATCH_INTERVAL_MILLIS) { tick() }
     }
 
+    override fun refreshRegisteredSensors(listener: CollectionBackend.Listener) {
+        worker.execute { fetchRegisteredSensors(listener) }
+    }
+
     override fun stop() = scheduleClose()
 
     override fun retryClose(listener: CollectionBackend.Listener) = scheduleClose(listener)
@@ -178,7 +183,9 @@ class ServerCollectionBackend(
 
     /** API-01 로 센서를 등록·갱신한 뒤 API-02. 409 면 저장된 세션을 닫고 한 번 더 시도한다. */
     internal fun openSession() {
-        refreshSensors()
+        fetchRegisteredSensors(listener)?.let { sensors ->
+            registeredSensors = sensors.filter { it.enabled }.map { it.sensorId }.toSet()
+        }
         when (val result = api.startSession()) {
             is ApiResult.Success -> onSessionOpened(result.data)
             is ApiResult.NetworkError -> reportError("API-02 네트워크 오류: ${result.cause}")
@@ -190,15 +197,16 @@ class ServerCollectionBackend(
         }
     }
 
-    private fun refreshSensors() {
-        when (val result = campusApi.fetchSensors()) {
-            is ApiResult.Success -> {
-                registeredSensors = result.data.filter { it.enabled }.map { it.sensorId }.toSet()
-                log("API-01 센서 ${result.data.size}개 조회")
-            }
+    private fun fetchRegisteredSensors(target: CollectionBackend.Listener?): List<SensorInfo>? {
+        val result = campusApi.fetchSensors()
+        when (result) {
+            is ApiResult.Success -> log("API-01 센서 ${result.data.size}개 조회")
             is ApiResult.HttpError -> log("API-01 ${result.code} ${result.message}")
             is ApiResult.NetworkError -> log("API-01 네트워크 오류: ${result.cause}")
         }
+        val sensors = (result as? ApiResult.Success)?.data
+        main { target?.onRegisteredSensors(sensors) }
+        return sensors
     }
 
     private fun recoverConflict() {
@@ -240,18 +248,24 @@ class ServerCollectionBackend(
                 pendingBatch = null
                 log("API-03 ${batch.batchId} 전송 성공 (accepted=${result.data.accepted}, " +
                     "rejected=${result.data.rejected}, distinctCount=${result.data.distinctCount})")
+                reportDelivery(BatchDelivery(batch.batchId, BatchDeliveryStatus.SENT, result.data.accepted, result.data.rejected))
                 logRejections(batch.batchId, result.data.rejectedMeasurements)
                 if (result.data.accepted > 0) rejectionNoticeShown = false
                 reportRecovered()
                 reportProgress(result.data.distinctCount)
             }
-            is ApiResult.NetworkError -> reportError("API-03 ${batch.batchId} 네트워크 오류, 재전송 예정: ${result.cause}")
+            is ApiResult.NetworkError -> {
+                reportDelivery(BatchDelivery(batch.batchId, BatchDeliveryStatus.RETRY))
+                reportError("API-03 ${batch.batchId} 네트워크 오류, 재전송 예정: ${result.cause}")
+            }
             is ApiResult.HttpError -> if (result.code >= 500) {
+                reportDelivery(BatchDelivery(batch.batchId, BatchDeliveryStatus.RETRY))
                 reportError("API-03 ${batch.batchId} ${result.code}, 재전송 예정")
             } else if (result.rejectedMeasurements.isNotEmpty()) {
                 // 서버는 정상: 보낸 측정값이 모두 거부됨. 같은 내용을 다시 보내도 또 거부되므로 버린다.
                 pendingBatch = null
                 log("API-03 ${batch.batchId} ${result.code} ${result.message}: 측정값 전체 거부, 배치 폐기")
+                reportDelivery(BatchDelivery(batch.batchId, BatchDeliveryStatus.REJECTED, 0, result.rejectedMeasurements.size))
                 logRejections(batch.batchId, result.rejectedMeasurements)
                 reportRecovered()
                 notifyAllRejected()
@@ -261,6 +275,7 @@ class ServerCollectionBackend(
                     // 서버에서 세션이 없어지거나 닫힘: 다음 주기에 새로 만든다.
                     sessionId = null
                 }
+                reportDelivery(BatchDelivery(batch.batchId, BatchDeliveryStatus.FAILED))
                 reportError("API-03 ${batch.batchId} ${result.code} ${result.message}, 배치 폐기")
             }
         }
@@ -287,6 +302,11 @@ class ServerCollectionBackend(
                 CompletionResult.REJECTED
             }
         }
+    }
+
+    private fun reportDelivery(delivery: BatchDelivery) {
+        val target = listener
+        main { target?.onBatchDelivery(delivery) }
     }
 
     private fun logRejections(batchId: String, rejections: List<RejectedMeasurement>) {

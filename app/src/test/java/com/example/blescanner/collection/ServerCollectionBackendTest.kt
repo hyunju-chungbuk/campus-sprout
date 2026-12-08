@@ -38,6 +38,18 @@ class ServerCollectionBackendTest {
         log = { logs += it }
     )
 
+    @Test fun registeredSensorListIsReportedEvenBeforeCollectionStarts() {
+        backend.refreshRegisteredSensors(listener)
+        val sensors = listener.catalogs.single().orEmpty()
+        assertTrue(sensors.any { it.sensorId == "sensor 18" && it.enabled })
+        assertTrue(sensors.any { it.sensorId == "sensor 20" && !it.enabled })
+        assertTrue(http.calls.isEmpty())
+
+        campus.sensorError = ApiResult.NetworkError(IOException("offline"))
+        backend.refreshRegisteredSensors(listener)
+        assertEquals(listOf(sensors, null), listener.catalogs)
+    }
+
     @Test fun startOpensSessionAndStoresId() {
         backend.start(listener)
         assertEquals(1, campus.sensorCalls) // API-01 을 먼저 불러 서버에 센서를 등록한다
@@ -112,6 +124,12 @@ class ServerCollectionBackendTest {
         worker.tick()
 
         assertEquals(4, http.batches.size)
+        assertEquals(listOf(
+            BatchDelivery("b1", BatchDeliveryStatus.RETRY),
+            BatchDelivery("b1", BatchDeliveryStatus.RETRY),
+            BatchDelivery("b1", BatchDeliveryStatus.SENT, 1, 0),
+            BatchDelivery("b2", BatchDeliveryStatus.SENT, 1, 0)
+        ), listener.deliveries)
         val (first, second, third) = http.batches
         assertEquals(first, second)
         assertEquals(first, third) // 세 번 모두 같은 batchId·같은 본문 → 서버가 한 번만 저장
@@ -129,6 +147,7 @@ class ServerCollectionBackendTest {
         http.batchResults += ApiResult.HttpError(422, "유효한 측정값이 없습니다.")
         worker.tick()
         assertEquals(1, listener.errors)
+        assertEquals(BatchDelivery("b1", BatchDeliveryStatus.FAILED), listener.deliveries.single())
         worker.tick() // 버린 배치는 다시 보내지 않는다
         assertEquals(1, http.batches.size)
 
@@ -363,6 +382,7 @@ class ServerCollectionBackendTest {
         )
         worker.tick()
         assertEquals(1, backend.rejectedMeasurementCount)
+        assertEquals(BatchDelivery("b1", BatchDeliveryStatus.SENT, 1, 1), listener.deliveries.single())
         assertTrue(logs.any { "sensorId=sensor 07" in it && "사유=future_measured_at" in it })
         assertEquals(0, listener.rejectionNotices) // 일부만 거부되면 안내하지 않는다
         assertEquals(0, listener.errors)
@@ -381,6 +401,7 @@ class ServerCollectionBackendTest {
         worker.tick() // 다시 보내지 않는다
         assertEquals(1, http.batches.size)
         assertEquals(2, backend.rejectedMeasurementCount)
+        assertEquals(BatchDelivery("b1", BatchDeliveryStatus.REJECTED, 0, 2), listener.deliveries.single())
         assertEquals(1, listener.rejectionNotices)
         assertEquals(0, listener.errors) // 서버 연결 오류가 아니다
         assertTrue(logs.any { "sensorId=sensor 18" in it && "사유=before_collection_start" in it })
@@ -466,7 +487,12 @@ class ServerCollectionBackendTest {
             SensorInfo("sensor 06", 36.6285, 127.4565, true), // 가운데
             SensorInfo("sensor 10", 36.6281, 127.4561, true) // sensor 01 바로 옆
         )
-        override fun fetchSensors(): ApiResult<List<SensorInfo>> = ApiResult.Success(sensors + extraSensors).also { sensorCalls++ }
+        var sensorError: ApiResult.NetworkError? = null
+
+        override fun fetchSensors(): ApiResult<List<SensorInfo>> {
+            sensorCalls++
+            return sensorError ?: ApiResult.Success(sensors + extraSensors)
+        }
         override fun fetchCurrentMission(): ApiResult<MissionSnapshot> {
             missionCalls++
             calls += "API-05"
@@ -503,6 +529,8 @@ class ServerCollectionBackendTest {
         var closeFinished = 0
         val progress = mutableListOf<Pair<Int, Int>>()
         var rejectionNotices = 0
+        val catalogs = mutableListOf<List<SensorInfo>?>()
+        val deliveries = mutableListOf<BatchDelivery>()
         override fun onServerError() { errors++ }
         override fun onServerRecovered() { recovered++ }
         override fun onStartFailed() { startFailures++ }
@@ -510,5 +538,7 @@ class ServerCollectionBackendTest {
         override fun onSessionCloseFinished() { closeFinished++ }
         override fun onMissionProgress(collected: Int, goal: Int) { progress += collected to goal }
         override fun onMeasurementsRejected() { rejectionNotices++ }
+        override fun onRegisteredSensors(sensors: List<SensorInfo>?) { catalogs.add(sensors) }
+        override fun onBatchDelivery(delivery: BatchDelivery) { deliveries += delivery }
     }
 }

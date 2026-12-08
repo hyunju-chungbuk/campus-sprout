@@ -102,6 +102,34 @@ class EnvironmentUpdateTest(unittest.TestCase):
         self.assertEqual(self.post("empty", later, []).status_code, 200)
         self.assertEqual(self.environment(), ("high", "high", boundary))
 
+    def test_new_session_first_valid_batch_restarts_the_five_minute_interval(self):
+        self.assertEqual(self.post("initial", NOW, [self.reading("sensor 01", 12, 900)]).status_code, 200)
+        started = "2026-11-30T05:01:00Z"
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute("UPDATE collection_sessions SET state = 'closed', closed_at = ? WHERE session_id = 's-a'",
+                       (started,))
+            db.execute("INSERT INTO collection_sessions VALUES ('s-new', 'client-a', 'collecting', ?, NULL)",
+                       (started,))
+
+        empty = self.post("empty", started, [], session_id="s-new")
+        self.assertEqual(empty.status_code, 200)
+        self.assertEqual(self.environment(), ("low", "low", NOW))
+
+        first = "2026-11-30T05:02:00Z"
+        response = self.post("first", first, [self.reading("sensor 02", 32, 2100, first)], session_id="s-new")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.environment(), ("high", "high", first))
+
+        early = "2026-11-30T05:06:59.999999Z"
+        response = self.post("early", early, [self.reading("sensor 02", 20, 1200, early)], session_id="s-new")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.environment(), ("high", "high", first))
+
+        boundary = "2026-11-30T05:07:00Z"
+        response = self.post("due", boundary, [self.reading("sensor 02", 20, 1200, boundary)], session_id="s-new")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.environment(), ("normal", "normal", boundary))
+
     def test_each_sensor_contributes_only_its_latest_reading(self):
         recent = "2026-11-30T05:00:00.100000Z"
         earlier = "2026-11-30T05:00:00.010000Z"
@@ -180,6 +208,13 @@ class EnvironmentUpdateTest(unittest.TestCase):
         self.assertEqual(own.status_code, 200)
         self.assertEqual(self.environment(), ("high", "high", NOW))
         self.assertEqual(self.rows("SELECT COUNT(*) FROM measurements"), [(3,)])
+
+    def test_session_start_can_equal_previous_environment_update_time(self):
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute("UPDATE game_states SET environment_updated_at = ? WHERE client_id = 'client-a'", (NOW,))
+        response = self.post("first", NOW, [self.reading("sensor 01", 12, 800)])
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.environment(), ("low", "low", NOW))
 
     def test_failed_environment_write_rolls_back_the_batch(self):
         with closing(connect_db(self.database_path)) as db, db:

@@ -4,6 +4,8 @@ import com.example.blescanner.SensorReading
 import com.example.blescanner.bridge.CollectionError
 import com.example.blescanner.bridge.CollectionPhase
 import com.example.blescanner.bridge.CollectionState
+import com.example.blescanner.bridge.JsCallbacks
+import com.example.blescanner.data.api.SensorInfo
 import com.example.blescanner.location.BleSensorIdentity
 import com.example.blescanner.location.InMemoryVisitRepository
 import com.example.blescanner.location.LocationFailure
@@ -11,6 +13,7 @@ import com.example.blescanner.location.LocationFix
 import com.example.blescanner.location.LocationSource
 import com.example.blescanner.location.SensorObservation
 import com.example.blescanner.location.VisitCoordinator
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -54,6 +57,40 @@ class CollectionControllerTest {
         c.shutdown() // 앱 종료
         assertFalse(scanner.isScanning)
         assertEquals(1, backend.stops)
+    }
+
+    @Test fun collectionReportRetainsCatalogAndReplacesRetriedBatchAcrossScreens() {
+        val c = newController()
+        val sensors = listOf(SensorInfo("sensor 01", 36.0, 127.0, true))
+        c.refreshRegisteredSensors()
+        val listener = checkNotNull(backend.listener)
+        listener.onRegisteredSensors(sensors)
+        listener.onRegisteredSensors(null)
+        assertEquals(sensors, c.report.sensors)
+        assertTrue(c.report.sensorLookupFailed)
+
+        c.start()
+        listener.onBatchDelivery(BatchDelivery("b1", BatchDeliveryStatus.RETRY))
+        val waiting = JSONObject(JsCallbacks.collectionReportJson(c.report))
+            .getJSONArray("batches").getJSONObject(0)
+        assertEquals("retry", waiting.getString("status"))
+        assertTrue(waiting.isNull("accepted"))
+        assertTrue(waiting.isNull("rejected"))
+        assertTrue(scripts.any { "onCollectionReport" in it })
+
+        c.js = null
+        val sent = BatchDelivery("b1", BatchDeliveryStatus.SENT, 1, 2)
+        listener.onBatchDelivery(sent)
+        c.stop()
+        assertEquals(listOf(sent), c.report.batches)
+        val restored = JSONObject(JsCallbacks.collectionReportJson(c.report))
+        assertEquals("sensor 01", restored.getJSONArray("sensors").getJSONObject(0).getString("sensorId"))
+        val batch = restored.getJSONArray("batches").getJSONObject(0)
+        assertEquals(1, batch.getInt("accepted"))
+        assertEquals(2, batch.getInt("rejected"))
+        c.start()
+        assertTrue(c.report.batches.isEmpty())
+        assertEquals(sensors, c.report.sensors)
     }
 
     @Test fun noSensorAfterTimeoutAndClearedOnFirstObservation() {
@@ -196,7 +233,7 @@ class CollectionControllerTest {
 
     private fun collectingArgs() = argumentsOf("setCollecting")
 
-    private fun notices() = argumentsOf("setNotice").map { org.json.JSONObject("{\"v\":$it}").getString("v") }
+    private fun notices() = argumentsOf("setNotice").map { JSONObject("{\"v\":$it}").getString("v") }
 
     private class FakeScanner : SensorScanner {
         override var onObservation: ((SensorObservation) -> Unit)? = null
@@ -227,6 +264,7 @@ class CollectionControllerTest {
         var listener: CollectionBackend.Listener? = null
         val readings = mutableListOf<SensorReading>()
         override fun start(listener: CollectionBackend.Listener) { starts++; this.listener = listener }
+        override fun refreshRegisteredSensors(listener: CollectionBackend.Listener) { this.listener = listener }
         override fun stop() { stops++ }
         override fun record(reading: SensorReading) { readings += reading }
     }

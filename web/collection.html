@@ -90,6 +90,10 @@
   .btn.sub { background: #fff; color: var(--green-d); border: 2px solid var(--green); box-shadow: none; }
   .btn:disabled { background: #C3C9B6; color: #fff; border-color: #C3C9B6; box-shadow: none; }
 
+  #btnHome + .card { margin-top: 12px; }
+  #registeredSensors, #batchResults { max-height: 225px; overflow-y: auto; }
+  .report-status { margin: 0 0 8px; font-size: 13px; color: var(--sub); }
+
   /* ---------- 토스트 ---------- */
   #toast {
     position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 30;
@@ -149,6 +153,22 @@
   <button class="btn" id="btnToggle">수집 시작</button>
   <button class="btn sub" id="btnResult" disabled="">미션 결과 확인</button>
   <button class="btn sub" id="btnHome">식물 메인으로</button>
+
+  <section class="card">
+    <h2>등록 센서 목록</h2>
+    <p id="registeredStatus" class="report-status" role="status"></p>
+    <ul class="list" id="registeredSensors">
+      <li class="empty">등록 센서 목록을 불러오는 중이에요</li>
+    </ul>
+    <button class="btn sub" id="btnReloadSensors" hidden>센서 목록 다시 불러오기</button>
+  </section>
+
+  <section class="card">
+    <h2>최근 측정값 전송 결과</h2>
+    <ul class="list" id="batchResults" aria-live="polite">
+      <li class="empty">아직 전송 결과가 없어요</li>
+    </ul>
+  </section>
 
   <div id="toast" class="">서버에 연결할 수 없어요</div>
 </div>
@@ -309,6 +329,32 @@ function renderList() {
 }
 const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+function renderCollectionReport(report) {
+  const sensors = report && report.sensors;
+  const failed = !!(report && report.sensorLookupFailed);
+  $("registeredStatus").textContent = failed && sensors ? "갱신에 실패해 마지막으로 확인한 목록을 표시해요"
+    : sensors ? `총 ${sensors.length}개 · 수집 가능 ${sensors.filter(sensor => sensor.enabled).length}개` : "";
+  $("btnReloadSensors").hidden = !failed;
+  $("registeredSensors").innerHTML = sensors?.length
+    ? sensors.map(sensor => `<li><span class="name">${escapeHtml(sensor.sensorId)}</span><span class="tag ${sensor.enabled ? "ok" : "new"}">${sensor.enabled ? "수집 가능" : "수집 불가"}</span></li>`).join("")
+    : `<li class="empty">${failed ? "등록 센서 목록을 불러오지 못했어요"
+      : sensors ? "등록된 센서가 없어요"
+      : NATIVE ? "등록 센서 목록을 불러오는 중이에요" : "앱에서 등록 센서 목록을 확인할 수 있어요"}</li>`;
+
+  const batches = (report && report.batches) || [];
+  $("batchResults").innerHTML = batches.length ? batches.map(batch => {
+    const status = {
+      sent: batch.rejected > 0 ? "일부 거부" : "전송 완료",
+      retry: "재전송 대기",
+      rejected: "전체 거부",
+      failed: "전송 실패",
+    }[batch.status];
+    const id = escapeHtml(batch.batchId);
+    const counts = `승인 ${batch.accepted ?? "—"} · 거부 ${batch.rejected ?? "—"}`;
+    return `<li><span><span class="name" title="${id}">${escapeHtml(batch.batchId.slice(0, 8))}</span><span class="tag ${batch.status === "sent" && !batch.rejected ? "ok" : "new"}">${status}</span></span><span class="meta">${counts}</span></li>`;
+  }).join("") : '<li class="empty">아직 전송 결과가 없어요</li>';
+}
+
 let toastTimer;
 function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.classList.add("show");
@@ -333,6 +379,7 @@ window.onCollectionState = json => {
   renderCollection(parse(json));
   if (!collecting) refreshMission();
 };
+window.onCollectionReport = json => renderCollectionReport(parse(json));
 window.setNotice = toast;
 window.onSensorReading = json => {
   const r = parse(json);
@@ -357,6 +404,11 @@ $("btnToggle").onclick = () => {
   const close = sessionCloseState();
   if (close !== "closing") native(collecting || close === "retry" ? "stopCollection" : "startCollection");
 };
+$("btnReloadSensors").onclick = () => {
+  $("btnReloadSensors").hidden = true;
+  $("registeredStatus").textContent = "등록 센서 목록을 다시 불러오는 중이에요";
+  callNative("refreshRegisteredSensors");
+};
 $("btnResult").onclick = goMission;
 $("btnHome").onclick = () => { if (NATIVE) callNative("finishScreen"); else location.href = "home.html" + (MOCK ? "?mock" : ""); };
 $("btnBack").onclick = $("btnHome").onclick;
@@ -364,6 +416,8 @@ $("btnBack").onclick = $("btnHome").onclick;
 /* ================= 시작 ================= */
 renderCollection(parse(callNative("getCollectionState")) || { state: "idle", error: null });   // 화면 전환 뒤 복원
 renderMission(null);
+renderCollectionReport(parse(callNative("getCollectionReport")));
+callNative("refreshRegisteredSensors");
 refreshMission();
 setInterval(() => { if (collecting) refreshMission(); }, CONFIG.MISSION_POLL_MS);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshMission(); });
