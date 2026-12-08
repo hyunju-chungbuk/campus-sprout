@@ -8,10 +8,17 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.ParcelUuid
 import android.provider.Settings
 import android.util.Log
+import com.example.blescanner.collection.SensorScanner
+import com.example.blescanner.location.BleSensorIdentity
+import com.example.blescanner.location.SensorObservation
+import com.example.blescanner.location.VisitSensorProtocol
 
-class SensorBleClient(private val context: Context) {
+class SensorBleClient(private val context: Context) : SensorScanner {
 
     interface OnDataTransmittedListener {
         fun onDataTransmitted(
@@ -29,10 +36,11 @@ class SensorBleClient(private val context: Context) {
 
     var listener: OnDataTransmittedListener? = null
 
-    var currentLat: Double = 0.0
-    var currentLon: Double = 0.0
+    override var onObservation: ((SensorObservation) -> Unit)? = null
+    override var onScanFailed: (() -> Unit)? = null
 
     private val httpClient = HttpApiClient()
+    private val visitServiceUuid = ParcelUuid.fromString(VisitSensorProtocol.SERVICE_UUID)
 
     private val androidId: String by lazy {
         Settings.Secure.getString(
@@ -57,12 +65,17 @@ class SensorBleClient(private val context: Context) {
     private val bluetoothLeScanner: BluetoothLeScanner?
         get() = bluetoothAdapter?.bluetoothLeScanner
 
-    private var isScanning = false
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var activeCallback: ScanCallback? = null
+    private var activeScanner: BluetoothLeScanner? = null
+
+    override val isScanning: Boolean
+        get() = activeCallback != null
 
     private val lastProcessedTimestampMap =
         mutableMapOf<String, Long>()
 
-    private val scanCallback =
+    private fun newScanCallback(): ScanCallback =
         object : ScanCallback() {
 
             @SuppressLint("MissingPermission")
@@ -75,56 +88,44 @@ class SensorBleClient(private val context: Context) {
                     result
                 )
 
+                if (activeCallback !== this) return
+                val callback = this
                 val scanResult = result ?: return
                 val device = scanResult.device ?: return
 
-                /*
-                 * 5주차:
-                 * ServiceData에서 13-byte payload 추출
-                 */
-                val payload =
-                    extractSensorPayload(scanResult)
-                        ?: return
+                val scanRecord = scanResult.scanRecord ?: return
+                val visitPayload = scanRecord.getServiceData(visitServiceUuid)
+                val payload = extractSensorPayload(scanResult)
+                if (visitPayload == null && payload == null) return
 
-                if (payload.size != 13) {
-                    Log.w(
-                        "SensorBleClient",
-                        "Ignored packet: ${payload.size} bytes (expected 13)"
-                    )
-                    return
+                val macAddress = device.address ?: "00:00:00:00:00:00"
+                val deviceName = try {
+                    device.name
+                } catch (_: SecurityException) {
+                    null
                 }
 
-                val macAddress =
-                    device.address
-                        ?: "00:00:00:00:00:00"
-
-                val deviceName =
-                    try {
-                        device.name ?: "Unknown Sensor"
-                    } catch (_: SecurityException) {
-                        "Unknown Sensor"
-                    }
-
-                //BLE local name 설정시 필터링 변경 요망
-
-                if (deviceName != "Opensrc_team7") {
-                    return
+                val officialName = VisitSensorProtocol.officialNameForVisit(
+                    scanRecord.deviceName ?: deviceName,
+                    visitPayload
+                )
+                if (officialName != null) {
+                    val observedSensor = BleSensorIdentity(
+                        officialName,
+                        macAddress.takeUnless { it == "00:00:00:00:00:00" }
+                    )
+                    onObservation?.invoke(SensorObservation(observedSensor, scanResult.timestampNanos))
                 }
 
-                val sensorData =
-                    SensorDataParser.parse(
-                        bytes = payload,
-                        sender = androidId,
-                        sensorName = deviceName,
-                        macAddress = macAddress,
-                        teamKey = teamKey
-                    ) ?: return
+                if (deviceName != "Opensrc_team7" || payload == null) return
 
-                val finalSensorData =
-                    sensorData.copy(
-                        lat = currentLat,
-                        lon = currentLon
-                    )
+                val sensorData = SensorDataParser.parse(
+                    bytes = payload,
+                    sender = androidId,
+                    sensorName = deviceName,
+                    macAddress = macAddress,
+                    teamKey = teamKey
+                ) ?: return
 
                 /*
                  * 화면 확인용.
@@ -161,19 +162,19 @@ class SensorBleClient(private val context: Context) {
                     "SensorBleClient",
                     """
                     Sending SensorData
-                    Sensor: ${finalSensorData.sensor}
-                    MAC: ${finalSensorData.mac}
-                    Temp: ${finalSensorData.temp}
-                    Humidity: ${finalSensorData.humidity}
-                    AQI: ${finalSensorData.aqi}
-                    TVOC: ${finalSensorData.tvoc}
-                    eCO2: ${finalSensorData.eco2}
-                    Timestamp: ${finalSensorData.timestamp}
+                    Sensor: ${sensorData.sensor}
+                    MAC: ${sensorData.mac}
+                    Temp: ${sensorData.temp}
+                    Humidity: ${sensorData.humidity}
+                    AQI: ${sensorData.aqi}
+                    TVOC: ${sensorData.tvoc}
+                    eCO2: ${sensorData.eco2}
+                    Timestamp: ${sensorData.timestamp}
                     """.trimIndent()
                 )
 
                 httpClient.sendSensorData(
-                    finalSensorData,
+                    sensorData,
                     object :
                         HttpApiClient.HttpCallback {
 
@@ -181,12 +182,7 @@ class SensorBleClient(private val context: Context) {
                             urlUsed: String,
                             responseBody: String
                         ) {
-                            listener?.onDataTransmitted(
-                                finalSensorData,
-                                urlUsed,
-                                true,
-                                responseBody
-                            )
+                            reportTransmission(callback, sensorData, urlUsed, true, responseBody)
                         }
 
                         override fun onError(
@@ -194,10 +190,8 @@ class SensorBleClient(private val context: Context) {
                             statusCode: Int,
                             errorBody: String
                         ) {
-                            listener?.onDataTransmitted(
-                                finalSensorData,
-                                urlUsed,
-                                false,
+                            reportTransmission(
+                                callback, sensorData, urlUsed, false,
                                 "Status: $statusCode, Msg: $errorBody"
                             )
                         }
@@ -208,14 +202,16 @@ class SensorBleClient(private val context: Context) {
             override fun onScanFailed(
                 errorCode: Int
             ) {
-                super.onScanFailed(errorCode)
+                if (activeCallback !== this) return
 
                 Log.e(
                     "SensorBleClient",
                     "BLE scan failed: $errorCode"
                 )
 
-                isScanning = false
+                activeCallback = null
+                activeScanner = null
+                this@SensorBleClient.onScanFailed?.invoke()
             }
         }
 
@@ -257,89 +253,57 @@ class SensorBleClient(private val context: Context) {
         return null
     }
 
-    @SuppressLint("MissingPermission")
-    fun startScan() {
-
-        if (isScanning) return
-
-        val scanner =
-            bluetoothLeScanner
-
-        if (
-            scanner != null &&
-            bluetoothAdapter?.isEnabled == true
-        ) {
-            try {
-
-                val scanSettings =
-                    ScanSettings.Builder()
-                        .setScanMode(
-                            ScanSettings
-                                .SCAN_MODE_LOW_LATENCY
-                        )
-                        .build()
-
-                scanner.startScan(
-                    null,
-                    scanSettings,
-                    scanCallback
-                )
-
-                isScanning = true
-
-                Log.d(
-                    "SensorBleClient",
-                    "BLE scan started"
-                )
-
-            } catch (e: Exception) {
-
-                Log.e(
-                    "SensorBleClient",
-                    "Failed to start BLE scan",
-                    e
-                )
+    private fun reportTransmission(
+        callback: ScanCallback,
+        sensorData: SensorData,
+        urlUsed: String,
+        isSuccess: Boolean,
+        responseOrError: String
+    ) {
+        mainHandler.post {
+            if (activeCallback === callback) {
+                listener?.onDataTransmitted(sensorData, urlUsed, isSuccess, responseOrError)
             }
-
-        } else {
-
-            Log.w(
-                "SensorBleClient",
-                "Bluetooth disabled or scanner unavailable"
-            )
         }
     }
 
     @SuppressLint("MissingPermission")
-    fun stopScan() {
+    override fun startScan(): Boolean {
+        if (activeCallback != null) return true
 
-        if (!isScanning) return
+        return try {
+            val scanner = bluetoothLeScanner ?: return false
+            if (bluetoothAdapter?.isEnabled != true) return false
 
-        val scanner =
-            bluetoothLeScanner
-
-        if (scanner != null) {
-            try {
-
-                scanner.stopScan(
-                    scanCallback
-                )
-
-                Log.d(
-                    "SensorBleClient",
-                    "BLE scan stopped"
-                )
-
-            } catch (e: Exception) {
-
-                Log.e(
-                    "SensorBleClient",
-                    "Failed to stop BLE scan",
-                    e
-                )
-            }
+            val settings = ScanSettings.Builder()
+                .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+                .build()
+            val callback = newScanCallback()
+            activeScanner = scanner
+            activeCallback = callback
+            scanner.startScan(null, settings, callback)
+            if (activeCallback !== callback) return false
+            Log.d("SensorBleClient", "BLE scan started")
+            true
+        } catch (error: Exception) {
+            stopScan()
+            Log.e("SensorBleClient", "Failed to start BLE scan", error)
+            false
         }
+    }
 
-        isScanning = false
+    @SuppressLint("MissingPermission")
+    override fun stopScan() {
+        val callback = activeCallback ?: return
+        val scanner = activeScanner
+        activeCallback = null
+        activeScanner = null
+
+        try {
+            scanner?.stopScan(callback)
+            Log.d("SensorBleClient", "BLE scan stopped")
+        } catch (error: Exception) {
+            Log.e("SensorBleClient", "Failed to stop BLE scan", error)
+        }
     }
 }
