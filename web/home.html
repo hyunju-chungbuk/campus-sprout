@@ -5,13 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>캠퍼스 새싹 지킴이 - 홈</title>
 <style>
-  :root {
-    --sky: #F3E6A8;          /* CO2 상태에 따라 JS가 바꿈 */
+ :root {
+    --sky-top: #F7EEBE;
+    --sky-bottom: #E8DC9B;
+    --sun-glow: rgba(255, 251, 214, 0.85);
     --cloud: #FBF6DF;
     --hill-back: #C9D68F;
     --hill-front: #9CC85F;
-    --ground: #4E7A32;
-    --chip-bg: rgba(78, 90, 54, .93);
+    --ground-top: #4E7A32;
+    --ground-bottom: #385923;
+    --chip-bg: rgba(65, 79, 43, 0.94);
     --btn-ring: #E8C870;
     --water: #6FA8E8;
     --collect: #6FAE5A;
@@ -22,56 +25,258 @@
   html, body { height: 100%; background: #222; font-family: "Noto Sans KR", "Apple SD Gothic Neo", sans-serif; }
 
   #app {
-    position: relative; width: 100%; max-width: 430px; height: 100%;
-    margin: 0 auto; overflow: hidden; background: var(--sky);
-    transition: background .6s;
+    position: relative;
+    width: 100%;
+    max-width: 430px;
+    height: 100%;
+    margin: 0 auto;
+    overflow: hidden;
+    background: linear-gradient(180deg, var(--sky-top) 0%, var(--sky-bottom) 65%);
+    transition: background 0.6s ease;
     padding-top: env(safe-area-inset-top, 0px);
   }
 
-  /* ---------- 배경 ---------- */
-  .cloud { position: absolute; background: var(--cloud); border-radius: 50px; opacity: .85; }
-  .cloud.c1 { top: 86px; right: 22px; width: 150px; height: 34px; }
-  .cloud.c2 { top: 150px; left: 14px; width: 100px; height: 24px; }
-  .hill { position: absolute; left: -10%; width: 120%; border-radius: 50% 50% 0 0 / 100% 100% 0 0; }
-  .hill.back  { bottom: 235px; height: 230px; background: var(--hill-back); }
-  .hill.front { bottom: 90px;  height: 270px; background: var(--hill-front); border-radius: 50% 50% 0 0 / 40% 40% 0 0; }
-  .ground { position: absolute; left: 0; right: 0; bottom: 0; height: 92px; background: var(--ground); }
+.cloud {
+  position: absolute;
+  background: var(--cloud);
+  border-radius: 999px;
+  opacity: .85;
+  pointer-events: none;
+  z-index: 0;
+}
+.cloud::before,
+.cloud::after {
+  content: "";
+  position: absolute;
+  background: var(--cloud);
+  border-radius: 50%;
+}
 
-  /* ---------- 상단 알림 ---------- */
-  .back-btn {
-    position: absolute; top: calc(14px + env(safe-area-inset-top, 0px)); left: 14px;
-    width: 32px; height: 32px; background: none; border: 0; color: #fff; z-index: 5;
-  }
-  .back-btn svg { width: 28px; height: 28px; filter: drop-shadow(0 1px 1px rgba(0,0,0,.25)); }
-  #notice {
-    position: absolute; top: calc(36px + env(safe-area-inset-top, 0px)); left: 50%; transform: translateX(-50%);
-    max-width: 82%; padding: 7px 14px; border-radius: 16px; background: var(--chip-bg);
-    color: var(--text-w); font-size: 12.5px; font-weight: 700; white-space: nowrap;
-    overflow: hidden; text-overflow: ellipsis; z-index: 4;
-  }
-  #notice[hidden] { display: none; }
+.cloud.c1 {
+  top: 52px;
+  right: 22px;
+  width: 140px;
+  height: 32px;
+}
+.cloud.c1::before {
+  width: 50px;
+  height: 50px;
+  top: -22px;
+  left: 22px;
+}
+.cloud.c1::after {
+  width: 36px;
+  height: 36px;
+  top: -12px;
+  right: 22px;
+}
 
-  /* ---------- 좌우 아이콘 버튼 ---------- */
-  .side { position: absolute; display: flex; flex-direction: column; align-items: center; gap: 4px; z-index: 4; }
-  .side.l1 { top: 105px; left: 18px; }  .side.l2 { top: 215px; left: 18px; }
-  .side.r1 { top: 105px; right: 18px; } .side.r2 { top: 215px; right: 18px; }
-  .icon-btn {
-    width: 62px; height: 62px; border-radius: 50%; border: 0; background: #fff;
-    box-shadow: 0 0 0 3px var(--btn-ring), 0 4px 6px rgba(0,0,0,.18);
-    display: flex; align-items: center; justify-content: center; color: #3F6B2E;
-  }
-  .icon-btn svg { width: 28px; height: 28px; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-  .icon-btn:active { transform: scale(.94); }
-  .label {
-    margin-top: 6px; padding: 4px 12px; border-radius: 12px; background: var(--chip-bg);
-    color: var(--text-w); font-size: 12px; font-weight: 700; white-space: nowrap;
-  }
+.cloud.c2 {
+  top: 84px;
+  left: 42%;
+  width: 98px;
+  height: 24px;
+}
+.cloud.c2::before {
+  width: 36px;
+  height: 36px;
+  top: -15px;
+  left: 15px;
+}
+.cloud.c2::after {
+  width: 26px;
+  height: 26px;
+  top: -9px;
+  right: 15px;
+}
 
-  /* ---------- 환경 칩 ---------- */
-  .env { position: absolute; left: 16px; z-index: 4; }
- #chipTemp { top: 112px; left: auto; right: 18px; } 
- #chipCo2  { top: 148px; left: auto; right: 18px; }
-  .chip { padding: 5px 12px; border-radius: 12px; background: var(--chip-bg); color: #fff; font-size: 12.5px; font-weight: 700; }
+.back-btn {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(83, 96, 56, 0.25);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 20;
+}
+.back-btn svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+}
+/* 2. 온도 / CO2 카드: 좌측이 아니라 '우측 상단'으로 확실히 이동 */
+
+/* 우측 상단 환경 센서 카드 */
+.env-panel {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 20;
+
+  width: min(200px, calc(100% - 112px));
+  padding: 8px 10px;
+
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+
+  border-radius: 18px;
+  background: rgba(255, 253, 244, 0.92);
+  border: 1.5px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 4px 12px rgba(83, 96, 56, 0.12);
+}
+
+.env-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: #46532e;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.env-icon {
+  flex-shrink: 0;
+  font-size: 17px;
+}
+
+.env-name {
+  flex-shrink: 0;
+  font-weight: 700;
+  color: #6b7850;
+}
+
+.env-val {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 800;
+  color: #364222;
+  white-space: nowrap;
+}
+
+.env-divider {
+  width: 100%;
+  height: 1px;
+  background: rgba(83, 96, 56, 0.15);
+}
+
+.status-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #6ab04c;
+}
+
+
+
+
+/* 3. 언덕과 하단 땅 복구 (색상 변수 없을 때를 대비해 기본값도 함께 지정) */
+.hill {
+  position: absolute;
+  left: -10%;
+  width: 120%;
+  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
+  pointer-events: none;
+}
+.hill.back {
+  bottom: 235px;
+  height: 230px;
+  background: var(--hill-back, #c7d69a);
+  z-index: 1;
+}
+.hill.front {
+  bottom: 90px;
+  height: 270px;
+  background: var(--hill-front, #9ec068);
+  border-radius: 50% 50% 0 0 / 40% 40% 0 0;
+  z-index: 2;
+}
+.ground {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 96px;
+  background: var(--ground, linear-gradient(180deg, #536634 0%, #3d4d24 100%));
+  z-index: 3;
+}
+/* 4. 원형 아이콘 버튼 (.icon-btn) */
+.icon-btn {
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border-radius: 50%;
+  background: #fffdf5;
+  border: 3px solid #d8cf9b;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.icon-btn svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: #4c5b32;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 상단 왼쪽: 미션과 도감 */
+.side {
+  position: absolute;
+  left: 16px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: max-content;
+}
+
+.side.l1 {
+  top: 16px;
+}
+
+.side.l2 {
+  top: 120px;
+}
+
+/* 아이콘 버튼 크기 통일 */
+.icon-btn {
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+}
+
+/* 버튼 아래 라벨 */
+.side .label {
+  display: inline-flex;
+  align-items: center;
+  width: max-content;
+  max-width: 150px;
+  min-height: 24px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #536038;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
 
   /* ---------- 식물 (풍성한 11잎 레이어드 UI) ---------- */
   
@@ -91,8 +296,6 @@
   height: 100%;
   overflow: visible;
 }
-
-
   
   #plantBody {
     transform-origin: 150px 236px;
@@ -255,36 +458,45 @@
 <body>
 <div id="app" class="growing">
 
-  <!-- 배경 -->
-  <div class="cloud c1"></div><div class="cloud c2"></div>
-  <div class="hill back"></div><div class="hill front"></div><div class="ground"></div>
+<!-- 배경 -->
+<div class="sun-glow" aria-hidden="true"></div>
+<div class="cloud c1" aria-hidden="true"></div>
+<div class="cloud c2" aria-hidden="true"></div>
+<div class="hill back" aria-hidden="true"></div>
+<div class="hill front" aria-hidden="true"></div>
+<div class="ground" aria-hidden="true"></div>
 
-  <!-- 상단 -->
-  <button class="back-btn" id="btnBack" aria-label="뒤로">
-    <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4 7 12l8 8"/></svg>
+<!-- 우측 상단: 환경 센서 위젯 -->
+<div class="env-panel" id="envPanel">
+  <div class="env-row" id="chipTemp">
+    <span class="env-icon">🌡️</span>
+    <span class="env-name">온도</span>
+    <strong class="env-val" id="tempVal">--°C</strong>
+  </div>
+  <div class="env-divider"></div>
+  <div class="env-row" id="chipCo2">
+    <span class="env-icon">🫧</span>
+    <span class="env-name">CO₂</span>
+    <strong class="env-val" id="co2Val">-- ppm</strong>
+    <span class="status-dot" id="airDot"></span>
+  </div>
+</div>
+
+<!-- 좌측: 미션 / 도감 -->
+<div class="side l1">
+  <button class="icon-btn" id="btnMission" aria-label="미션">
+    <svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
   </button>
-  <div id="notice" hidden></div>
-
-  <!-- 좌측: 미션 / 도감 -->
-  <div class="side l1">
-    <button class="icon-btn" id="btnMission" aria-label="미션">
-      <svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
-    </button>
-    <div class="label" id="missionLabel">미션 0/5</div>
-  </div>
-  <div class="side l2">
-    <button class="icon-btn" id="btnBook" aria-label="도감">
-      <svg viewBox="0 0 24 24"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3"/></svg>
-    </button>
-    <div class="label">도감</div>
-  </div>
+  <div class="label" id="missionLabel">미션 0/5</div>
+</div>
+<div class="side l2">
+  <button class="icon-btn" id="btnBook" aria-label="도감">
+    <svg viewBox="0 0 24 24"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3"/></svg>
+  </button>
+  <div class="label">도감</div>
+</div>
 
 
-
-
-  <!-- 환경 칩 -->
-  <div class="env chip" id="chipTemp">온도 -</div>
-  <div class="env chip" id="chipCo2">CO₂ -</div>
 
   <!-- 식물 (총 11장 잎으로 풍성하게 레이어드된 관엽식물 SVG) -->
   <div id="plantWrap" class="growing">
@@ -533,7 +745,33 @@ const mockState = { growth: 42, stage: "growing", temperatureC: 23.5, co2Ppm: 85
 async function mockApi(path, method, body) {
   if (path === "/game/state") return JSON.parse(JSON.stringify(mockState));
   if (path === "/mission/current") return { distinctCount: 3, goal: 5, state: "collecting", reward: null };
-  if (path === "/game/water") { mockState.growth += 1; mockState.waterAvailable = false; return {}; }
+
+
+if (path === "/game/water") {
+  if (!mockState.waterAvailable) {
+    const e = new Error("오늘은 이미 물을 줬어요");
+    e.status = 409;
+    throw e;
+  }
+
+  // 개화 전에는 물주기로 성장도 79를 초과하지 않음
+  if (mockState.growth >= 79 && mockState.growth < 80) {
+    const e = new Error("개화 전 물주기 성장도 한도에 도달했어요");
+    e.status = 409;
+    throw e;
+  }
+
+  mockState.growth = Math.min(100, mockState.growth + 1);
+  mockState.waterAvailable = false;
+
+  return {
+    growth: mockState.growth,
+    waterAvailable: false,
+    stage: mockState.growth >= 80 ? "bloom" : "growing"
+  };
+}
+
+
   if (path === "/game/nutrients") {
     const add = { basic: 10, advanced: 20, premium: 30 }[body.grade];
     if (!mockState.nutrients[body.grade]) { const e = new Error("해당 등급 영양제 없음"); e.status = 409; throw e; }
@@ -550,12 +788,25 @@ function tempInfo(s) {
   if (k === "low")  return { cls: "cold", text: "온도 · 추워요" };
   return { cls: "", text: "온도 · 적당해요" };
 }
+
 function co2Info(s) {
   const k = s.environment && s.environment.co2;
-  if (k === "low")  return { sky: "#CFE9A0", text: "CO₂ · 쾌적해요" };
-  if (k === "high") return { sky: "#C9CBC9", text: "CO₂ · 위험해요" };
-  return { sky: "#F3E6A8", text: "CO₂ · 탁해요" };
+
+  if (k === "low") {
+    return { sky: "#CFE9A0", text: "CO₂ · 쾌적해요" };
+  }
+
+  if (k === "high") {
+    return { sky: "#C9CBC9", text: "CO₂ · 높아요" };
+  }
+
+  if (k === "normal") {
+    return { sky: "#F3E6A8", text: "CO₂ · 적정해요" };
+  }
+
+  return { sky: "#F4F1DF", text: "CO₂ · 확인 중" };
 }
+
 
 function render(s) {
   state = s;
@@ -563,16 +814,27 @@ function render(s) {
   const t = tempInfo(s), c = co2Info(s);
   plantWrap.className = `${stageCls} ${t.cls}`.trim();
   app.style.setProperty("--sky", c.sky);
-  $("chipTemp").textContent = t.text;
-  $("chipCo2").textContent = c.text;
+  
+$("tempVal").textContent =
+  s.temperatureC != null ? `${s.temperatureC}°C` : "--°C";
+
+$("co2Val").textContent =
+  s.co2Ppm != null ? `${s.co2Ppm} ppm` : "-- ppm";
 
   $("barFill").style.width = Math.min(100, s.growth) + "%";
   $("barText").textContent = s.growth >= CONFIG.BLOOM_AT
     ? "활짝 피었어요! 🌸" : `개화까지 성장도 ${CONFIG.BLOOM_AT - s.growth} 남았어요`;
 
-  const w = s.waterAvailable ? 1 : 0;
-  $("waterLabel").textContent = `물주기 ${w}회`;
-  $("btnWater").classList.toggle("off", !w);
+ 
+const canWater = s.waterAvailable === true;
+
+$("waterLabel").textContent = canWater
+  ? "물주기 가능"
+  : "오늘 물주기 완료";
+
+$("btnWater").classList.toggle("off", !canWater);
+$("btnWater").disabled = !canWater;
+
 
   const n = s.nutrients || {};
   const total = (n.basic || 0) + (n.advanced || 0) + (n.premium || 0);
