@@ -67,6 +67,7 @@ dependencies {
     implementation(libs.androidx.webkit)
     testImplementation(libs.junit)
     testImplementation(libs.json)
+    testImplementation(libs.mockwebserver)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(libs.androidx.junit)
 }

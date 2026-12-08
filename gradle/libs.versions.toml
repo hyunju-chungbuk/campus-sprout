@@ -12,10 +12,12 @@ constraintlayout = "2.1.4"
 playServicesLocation = "21.4.0"
 webkit = "1.12.1"
 json = "20240303"
+mockwebserver = "3.14.9"
 
 [libraries]
 androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "webkit" }
 json = { group = "org.json", name = "json", version.ref = "json" }
+mockwebserver = { group = "com.squareup.okhttp3", name = "mockwebserver", version.ref = "mockwebserver" }
 play-services-location = { group = "com.google.android.gms", name = "play-services-location", version.ref = "playServicesLocation" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
