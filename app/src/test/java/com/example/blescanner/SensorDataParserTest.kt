@@ -1,7 +1,9 @@
 package com.example.blescanner
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -56,9 +58,19 @@ class SensorDataParserTest {
         assertNull(SensorDataParser.parseAdvertisement("sensor 99", lab(400, 2000, 1)))
     }
 
-    @Test fun opensrc3And4ZeroTemperatureIsDroppedEntirely() {
-        assertNull(SensorDataParser.parseAdvertisement("opensrc3", open(temp100 = 0, hum100 = 0, eco2 = 700, ts = 1)))
-        assertNull(SensorDataParser.parseAdvertisement("opensrc4", open(temp100 = 0, hum100 = 4000, eco2 = 700, ts = 1)))
+    @Test fun opensrc3And4ZeroTemperatureIsKeptWithFaultFlag() {
+        val three = SensorDataParser.parseAdvertisement("opensrc3", open(temp100 = 0, hum100 = 0, eco2 = 700, ts = 1))!!
+        assertEquals("sensor 31", three.sensorId)
+        assertEquals(0.0, three.temperatureC, 0.0)
+        assertEquals(700, three.co2Ppm)
+        assertTrue(three.temperatureFault)
+        val four = SensorDataParser.parseAdvertisement("opensrc4", open(temp100 = 0, hum100 = 4000, eco2 = 650, ts = 1))!!
+        assertEquals("sensor 32", four.sensorId)
+        assertTrue(four.temperatureFault)
+        // 정상 온도이거나 다른 센서의 0 은 오류가 아니다.
+        assertFalse(SensorDataParser.parseAdvertisement("opensrc3", open(2100, 0, 700, 1))!!.temperatureFault)
+        assertFalse(SensorDataParser.parseAdvertisement("opensrc1", open(0, 0, 700, 1))!!.temperatureFault)
+        assertFalse(SensorDataParser.parseAdvertisement("sensor 31", lab(700, 0, 1))!!.temperatureFault)
         // 0 이 아닌 온도는 정상, 다른 센서의 0℃ 는 오류로 보지 않는다.
         assertEquals("sensor 31", SensorDataParser.parseAdvertisement("opensrc3", open(2100, 0, 700, 1))!!.sensorId)
         assertEquals(0.0, SensorDataParser.parseAdvertisement("opensrc1", open(0, 0, 700, 1))!!.temperatureC, 0.0)

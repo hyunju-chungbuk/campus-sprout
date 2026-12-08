@@ -168,6 +168,16 @@ class CollectionControllerTest {
         assertEquals(CollectionState(CollectionPhase.COLLECTING), c.state) // 오류 상태로 바꾸지 않는다
     }
 
+    @Test fun zeroTemperatureFaultGoesToBackendButNotToScreen() {
+        val c = newController()
+        c.start()
+        val fault = SensorReading("sensor 31", 0.0, 700, 0L, humidity = 0.0, rssi = -70, temperatureFault = true)
+        scanner.onReading?.invoke(fault)
+        assertTrue(scripts.none { "onSensorReading" in it }) // 화면에 0°C 를 보이지 않는다
+        assertEquals(listOf(fault), backend.readings) // CO₂ 는 서버로 보낸다
+        assertTrue(notices().none { it == "센서를 찾지 못했어요" })
+    }
+
     @Test fun readingsOnlyWhileCollectingGoToScreenAndBackend() {
         val c = newController()
         val reading = SensorReading("sensor 01", 20.0, 500, 0L, rssi = -60)

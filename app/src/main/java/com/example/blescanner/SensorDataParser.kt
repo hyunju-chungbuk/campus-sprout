@@ -21,7 +21,7 @@ object SensorDataParser {
      *   TVOC uint16, eCO2 uint16, timestamp uint32
      *
      * 이름을 알 수 없거나 길이가 포맷과 다르면 버린다. opensrc3·4 의 온도 0 은 알려진 오류이므로
-     * 그 측정값 전체를 버린다. 잘못된 패킷이면 null.
+     * 버리지 않고 [SensorReading.temperatureFault] 로 표시한다 (CO₂ 는 서버로 보냄). 잘못된 패킷이면 null.
      */
     fun parseAdvertisement(
         localName: String?,
@@ -40,8 +40,8 @@ object SensorDataParser {
             buffer.short // TVOC
             val eco2 = buffer.short.toInt() and 0xFFFF
             val timestamp = buffer.int.toLong() and 0xFFFFFFFFL
-            if (rawTemp == 0 && SensorNameNormalizer.hasZeroTemperatureFault(localName)) return null
-            SensorReading(sensorId, rawTemp / 100.0, eco2, timestamp, humidity, rssi, macAddress)
+            val temperatureFault = rawTemp == 0 && SensorNameNormalizer.hasZeroTemperatureFault(localName)
+            SensorReading(sensorId, rawTemp / 100.0, eco2, timestamp, humidity, rssi, macAddress, temperatureFault)
         } else {
             if (bytes.size != LAB_PAYLOAD_BYTES) return null
             val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)

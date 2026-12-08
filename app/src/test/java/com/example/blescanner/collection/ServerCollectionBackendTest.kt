@@ -73,6 +73,18 @@ class ServerCollectionBackendTest {
         assertEquals(1, http.batches.size)
     }
 
+    @Test fun zeroTemperatureFaultIsSentWithTemperatureZeroAndCo2() {
+        campus.extraSensors += SensorInfo("sensor 31", 36.62, 127.45, true)
+        backend.start(listener)
+        backend.record(SensorReading("sensor 31", 0.0, 700, 0L, humidity = 0.0, rssi = -70, temperatureFault = true))
+        worker.tick()
+        val row = JSONObject(http.batches.single().second).getJSONArray("measurements").getJSONObject(0)
+        assertEquals(setOf("sensorId", "measuredAt", "temperatureC", "co2Ppm", "rssi"), row.keys().asSequence().toSet())
+        assertEquals("sensor 31", row.getString("sensorId"))
+        assertEquals(0.0, row.getDouble("temperatureC"), 0.0) // null 이 아니라 0 (서버 필수 필드)
+        assertEquals(700, row.getInt("co2Ppm"))
+    }
+
     @Test fun unregisteredAndDisabledSensorsAreLeftOut() {
         backend.start(listener)
         backend.record(reading("sensor 20", 25.0, 700, -60)) // 사용 불가
@@ -392,6 +404,7 @@ class ServerCollectionBackendTest {
         var sensorCalls = 0
         var missionCalls = 0
         var candidates: List<String> = emptyList()
+        val extraSensors = mutableListOf<SensorInfo>()
         private val sensors = listOf(
             SensorInfo("sensor 07", null, null, true), // 설치 좌표 없음: 측정값은 받지만 미션 후보는 아님
             SensorInfo("sensor 18", null, null, true),
@@ -404,7 +417,7 @@ class ServerCollectionBackendTest {
             SensorInfo("sensor 06", 36.6285, 127.4565, true), // 가운데
             SensorInfo("sensor 10", 36.6281, 127.4561, true) // sensor 01 바로 옆
         )
-        override fun fetchSensors(): ApiResult<List<SensorInfo>> = ApiResult.Success(sensors).also { sensorCalls++ }
+        override fun fetchSensors(): ApiResult<List<SensorInfo>> = ApiResult.Success(sensors + extraSensors).also { sensorCalls++ }
         override fun fetchCurrentMission(): ApiResult<MissionSnapshot> {
             missionCalls++
             calls += "API-05"

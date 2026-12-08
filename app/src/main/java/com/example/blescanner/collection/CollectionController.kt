@@ -177,11 +177,16 @@ class CollectionController(
         js = null
     }
 
-    /** BLE 모듈이 정규화된 유효 측정값마다 호출한다: 화면(onSensorReading)과 서버 배치로 보낸다. */
+    /**
+     * BLE 모듈이 정규화된 유효 측정값마다 호출한다: 화면(onSensorReading)과 서버 배치로 보낸다.
+     * 온도 0 오류(opensrc3·4)인 값은 화면에 0°C 가 보이지 않게 onSensorReading 을 건너뛰고 서버로만 보낸다.
+     */
     fun onReading(reading: SensorReading) {
         if (!isCollecting) return
         markSensorSeen()
-        run(JsCallbacks.sensorReadingScript(reading.sensorId, reading.temperatureC, reading.co2Ppm, reading.rssi))
+        if (!reading.temperatureFault) {
+            run(JsCallbacks.sensorReadingScript(reading.sensorId, reading.temperatureC, reading.co2Ppm, reading.rssi))
+        }
         backend?.record(reading)
     }
 
