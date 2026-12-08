@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>캠퍼스 새싹 지킴이 - 홈</title>
+<style>
+ :root {
+    --sky-top: #F7EEBE;
+    --sky-bottom: #E8DC9B;
+    --sun-glow: rgba(255, 251, 214, 0.85);
+    --cloud: #FBF6DF;
+    --hill-back: #C9D68F;
+    --hill-front: #9CC85F;
+    --ground-top: #4E7A32;
+    --ground-bottom: #385923;
+    --chip-bg: rgba(65, 79, 43, 0.94);
+    --btn-ring: #E8C870;
+    --water: #6FA8E8;
+    --collect: #6FAE5A;
+    --nutri: #E3B14F;
+    --text-w: #fff;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; background: #222; font-family: "Noto Sans KR", "Apple SD Gothic Neo", sans-serif; }
+
+  #app {
+    position: relative;
+    width: 100%;
+    max-width: 430px;
+    height: 100%;
+    margin: 0 auto;
+    overflow: hidden;
+    background: linear-gradient(180deg, var(--sky-top) 0%, var(--sky-bottom) 65%);
+    transition: background 0.6s ease;
+    padding-top: env(safe-area-inset-top, 0px);
+  }
+
+.cloud {
+  position: absolute;
+  background: var(--cloud);
+  border-radius: 999px;
+  opacity: .85;
+  pointer-events: none;
+  z-index: 0;
+}
+.cloud::before,
+.cloud::after {
+  content: "";
+  position: absolute;
+  background: var(--cloud);
+  border-radius: 50%;
+}
+
+.cloud.c1 {
+  top: 52px;
+  right: 22px;
+  width: 140px;
+  height: 32px;
+}
+.cloud.c1::before {
+  width: 50px;
+  height: 50px;
+  top: -22px;
+  left: 22px;
+}
+.cloud.c1::after {
+  width: 36px;
+  height: 36px;
+  top: -12px;
+  right: 22px;
+}
+
+.cloud.c2 {
+  top: 84px;
+  left: 42%;
+  width: 98px;
+  height: 24px;
+}
+.cloud.c2::before {
+  width: 36px;
+  height: 36px;
+  top: -15px;
+  left: 15px;
+}
+.cloud.c2::after {
+  width: 26px;
+  height: 26px;
+  top: -9px;
+  right: 15px;
+}
+
+.back-btn {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: rgba(83, 96, 56, 0.25);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  z-index: 20;
+}
+.back-btn svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+}
+/* 2. 온도 / CO2 카드: 좌측이 아니라 '우측 상단'으로 확실히 이동 */
+
+/* 우측 상단 환경 센서 카드 */
+.env-panel {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  z-index: 20;
+
+  width: min(200px, calc(100% - 112px));
+  padding: 8px 10px;
+
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+
+  border-radius: 18px;
+  background: rgba(255, 253, 244, 0.92);
+  border: 1.5px solid rgba(255, 255, 255, 0.95);
+  box-shadow: 0 4px 12px rgba(83, 96, 56, 0.12);
+}
+
+.env-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: #46532e;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.env-icon {
+  flex-shrink: 0;
+  font-size: 17px;
+}
+
+.env-name {
+  flex-shrink: 0;
+  font-weight: 700;
+  color: #6b7850;
+}
+
+.env-val {
+  margin-left: auto;
+  font-size: 13px;
+  font-weight: 800;
+  color: #364222;
+  white-space: nowrap;
+}
+
+.env-divider {
+  width: 100%;
+  height: 1px;
+  background: rgba(83, 96, 56, 0.15);
+}
+
+.status-dot {
+  flex-shrink: 0;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #6ab04c;
+}
+
+
+
+
+/* 3. 언덕과 하단 땅 복구 (색상 변수 없을 때를 대비해 기본값도 함께 지정) */
+.hill {
+  position: absolute;
+  left: -10%;
+  width: 120%;
+  border-radius: 50% 50% 0 0 / 100% 100% 0 0;
+  pointer-events: none;
+}
+.hill.back {
+  bottom: 235px;
+  height: 230px;
+  background: var(--hill-back, #c7d69a);
+  z-index: 1;
+}
+.hill.front {
+  bottom: 90px;
+  height: 270px;
+  background: var(--hill-front, #9ec068);
+  border-radius: 50% 50% 0 0 / 40% 40% 0 0;
+  z-index: 2;
+}
+.ground {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 96px;
+  background: var(--ground, linear-gradient(180deg, #536634 0%, #3d4d24 100%));
+  z-index: 3;
+}
+/* 4. 원형 아이콘 버튼 (.icon-btn) */
+.icon-btn {
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border-radius: 50%;
+  background: #fffdf5;
+  border: 3px solid #d8cf9b;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.12);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.icon-btn svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: #4c5b32;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* 상단 왼쪽: 미션과 도감 */
+.side {
+  position: absolute;
+  left: 16px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  width: max-content;
+}
+
+.side.l1 {
+  top: 16px;
+}
+
+.side.l2 {
+  top: 120px;
+}
+
+/* 아이콘 버튼 크기 통일 */
+.icon-btn {
+  width: 56px;
+  height: 56px;
+  flex-shrink: 0;
+}
+
+/* 버튼 아래 라벨 */
+.side .label {
+  display: inline-flex;
+  align-items: center;
+  width: max-content;
+  max-width: 150px;
+  min-height: 24px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: #536038;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.3;
+  white-space: nowrap;
+}
+
+  /* ---------- 식물 (풍성한 11잎 레이어드 UI) ---------- */
+  
+#plantWrap {
+  position: absolute;
+  left: 50%;
+  bottom: 196px;
+  width: 320px;
+  height: 340px;
+  transform: translateX(-50%);
+  z-index: 2;
+  filter: drop-shadow(0 7px 10px rgba(42, 68, 24, 0.18));
+}
+
+#plant {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+  
+  #plantBody {
+    transform-origin: 150px 236px;
+    transition: transform .65s cubic-bezier(0.34, 1.56, 0.64, 1), filter .6s ease;
+  }
+  .leaf {
+    transition: transform .65s cubic-bezier(0.34, 1.56, 0.64, 1), opacity .45s ease;
+  }
+  .leaf path.blade {
+    transition: fill .6s ease;
+  }
+
+  /* 상태 효과 아이콘 (더위 땀방울 / 추위 서리) */
+  .fx-hot, .fx-cold { opacity: 0; transition: opacity .4s ease; pointer-events: none; }
+  .hot .fx-hot { opacity: 1; animation: sweatDrop 1.8s infinite ease-in-out; }
+  .cold .fx-cold { opacity: 1; animation: shiver 2.4s infinite ease-in-out; }
+
+  @keyframes sweatDrop {
+    0%, 100% { transform: translateY(0); opacity: 0.95; }
+    50% { transform: translateY(5px); opacity: 0.55; }
+  }
+  @keyframes shiver {
+    0%, 100% { transform: translateX(0); }
+    25% { transform: translateX(-1.5px); }
+    75% { transform: translateX(1.5px); }
+  }
+  @keyframes sway {
+    0%, 100% { transform: rotate(0deg); }
+    50% { transform: rotate(1.5deg); }
+  }
+  #plantSway {
+    transform-origin: 150px 236px;
+    animation: sway 4.5s infinite ease-in-out;
+  }
+
+  /* 성장 단계: 새싹일 때는 큰 잎들과 상단 줄기를 숨기고 아담하게 표시 */
+  .sprout #plantBody { transform: scale(0.62); }
+  .sprout .grown-only { opacity: 0; pointer-events: none; }
+  
+  #flower {
+    transform-origin: 150px 66px;
+    transform: scale(0);
+    opacity: 0;
+    transition: transform .7s cubic-bezier(0.34, 1.56, 0.64, 1), opacity .4s ease;
+  }
+  .bloom #flower {
+    transform: scale(1);
+    opacity: 1;
+  }
+
+  /* 온도 상태: 더울 때 (모든 잎이 힘없이 아래로 축 처짐 + 노란빛) */
+  .hot #plantBody { transform: scaleY(0.95) scaleX(1.03); }
+  .hot .leaf.L.d1 { transform: rotate(-22deg) translateY(4px); }
+  .hot .leaf.L.d2 { transform: rotate(-28deg) translateY(5px); }
+  .hot .leaf.L.d3 { transform: rotate(-25deg) translateY(4px); }
+  .hot .leaf.R.d1 { transform: rotate(22deg) translateY(4px); }
+  .hot .leaf.R.d2 { transform: rotate(28deg) translateY(5px); }
+  .hot .leaf.R.d3 { transform: rotate(25deg) translateY(4px); }
+  .hot .leaf.top  { transform: rotate(24deg) translateY(4px); }
+  .hot .leaf.back path.blade { fill: #7E9638; }
+  .hot .leaf.front path.blade { fill: #9FB948; }
+  .sprout.hot #plantBody { transform: scale(0.62) scaleY(0.92); }
+
+  /* 온도 상태: 추울 때 (잎들이 줄기 쪽으로 바짝 오므라듦 + 푸른 서리 톤) */
+  .cold #plantBody { transform: scale(0.87); filter: hue-rotate(18deg) saturate(0.85) brightness(1.04); }
+  .cold .leaf.L.d1 { transform: rotate(26deg) scale(0.92); }
+  .cold .leaf.L.d2 { transform: rotate(34deg) scale(0.9); }
+  .cold .leaf.L.d3 { transform: rotate(30deg) scale(0.92); }
+  .cold .leaf.R.d1 { transform: rotate(-26deg) scale(0.92); }
+  .cold .leaf.R.d2 { transform: rotate(-34deg) scale(0.9); }
+  .cold .leaf.R.d3 { transform: rotate(-30deg) scale(0.92); }
+  .cold .leaf.top  { transform: rotate(-20deg) scale(0.88); }
+  .sprout.cold #plantBody { transform: scale(0.54); }
+
+  /* ---------- 성장도 ---------- */
+  #barWrap { position: absolute; left: 58px; right: 60px; bottom: 172px; height: 17px; border-radius: 9px; background: #5E7A38; overflow: hidden; z-index: 3; }
+  #barFill { height: 100%; width: 0; background: #6FA8E8; border-radius: 9px; transition: width .6s; }
+  #barText {
+    position: absolute; left: 50%; bottom: 140px; transform: translateX(-50%); z-index: 3;
+    padding: 4px 14px; border-radius: 12px; background: var(--chip-bg); color: #fff;
+    font-size: 12.5px; font-weight: 700; white-space: nowrap;
+  }
+
+  /* ---------- 하단 액션 ---------- */
+  .actions {
+    position: absolute; left: 0; right: 0; bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    display: flex; justify-content: space-around; align-items: flex-end; z-index: 5; padding: 0 22px;
+  }
+  .act { display: flex; flex-direction: column; align-items: center; gap: 7px; border: 0; background: none; color: #fff; font-size: 13px; font-weight: 700; }
+  .circle {
+    position: relative; width: 76px; height: 76px; border-radius: 50%; border: 4px solid #fff;
+    display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 8px rgba(0,0,0,.25);
+  }
+  .act.mid .circle { width: 92px; height: 92px; margin-bottom: -2px; }
+  .circle svg { width: 36px; height: 36px; }
+  .act:active .circle { transform: scale(.94); }
+  #btnWater .circle { background: var(--water); }
+  #btnCollect .circle { background: var(--collect); }
+  #btnNutri .circle { background: var(--nutri); }
+  #btnWater.off .circle { background: #9AA6B2; }
+  #btnWater.off { opacity: .8; }
+  #btnNutri.off .circle { background: #B9A878; }
+  #btnCollect.idle .wifi-wave { opacity: .45; }
+  #btnCollect.on .wifi-wave { animation: pulse 1.4s infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+  #badge {
+    position: absolute; top: -6px; right: -6px; min-width: 22px; height: 22px; padding: 0 5px;
+    border-radius: 11px; background: #D2525A; color: #fff; font-size: 12px; font-weight: 800;
+    display: flex; align-items: center; justify-content: center; border: 2px solid #fff;
+  }
+  #badge[hidden] { display: none; }
+
+  /* ---------- 영양제 선택 시트 ---------- */
+  #dim { position: absolute; inset: 0; background: rgba(0,0,0,.4); z-index: 20; display: none; }
+  #sheet {
+    position: absolute; left: 0; right: 0; bottom: 0; z-index: 21; background: #fff;
+    border-radius: 22px 22px 0 0; padding: 20px 20px calc(24px + env(safe-area-inset-bottom, 0px));
+    transform: translateY(100%); transition: transform .25s;
+  }
+  #app.sheet-open #dim { display: block; }
+  #app.sheet-open #sheet { transform: none; }
+  #sheet h3 { font-size: 16px; color: #3A4A2A; margin-bottom: 14px; }
+  .grade {
+    width: 100%; display: flex; justify-content: space-between; align-items: center;
+    padding: 14px 16px; margin-bottom: 10px; border-radius: 14px; border: 2px solid #E6DDB8;
+    background: #FFFBEA; font-size: 15px; font-weight: 700; color: #3A4A2A;
+  }
+  .grade small { font-weight: 500; color: #7A8760; margin-left: 6px; }
+  .grade:disabled { opacity: .4; }
+  .grade:not(:disabled):active { background: #F6EBC0; }
+  #sheetClose { width: 100%; padding: 12px; border: 0; background: none; color: #7A8760; font-size: 14px; }
+
+  /* ---------- 토스트 ---------- */
+  #toast {
+    position: absolute; left: 50%; bottom: 190px; transform: translateX(-50%); z-index: 30;
+    max-width: 80%; padding: 10px 16px; border-radius: 14px; background: rgba(30,30,30,.88);
+    color: #fff; font-size: 13px; text-align: center; opacity: 0; pointer-events: none; transition: opacity .25s;
+  }
+  #toast.show { opacity: 1; }
+  /* ---------- 도감 시트 ---------- */
+#bookSheet {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 21; background: #fff;
+  border-radius: 22px 22px 0 0; padding: 20px 20px calc(24px + env(safe-area-inset-bottom, 0px));
+  transform: translateY(100%); transition: transform .25s;
+}
+#app.book-open #dim { display: block; }
+#app.book-open #bookSheet { transform: none; }
+#bookSheet h3 { font-size: 16px; color: #3A4A2A; margin-bottom: 14px; }
+.book-item {
+  display: flex; align-items: center; gap: 14px; padding: 14px 16px; margin-bottom: 10px;
+  border-radius: 14px; border: 2px solid #E6DDB8; background: #FFFBEA; color: #3A4A2A;
+}
+.book-item.locked { opacity: .45; filter: grayscale(1); }
+.book-icon { font-size: 30px; }
+.book-item b { display: block; font-size: 15px; }
+.book-item small { font-size: 12px; color: #7A8760; }
+#bookClose { width: 100%; padding: 12px; border: 0; background: none; color: #7A8760; font-size: 14px; }
+</style>
+</head>
+<body>
+<div id="app" class="growing">
+
+<!-- 배경 -->
+<div class="sun-glow" aria-hidden="true"></div>
+<div class="cloud c1" aria-hidden="true"></div>
+<div class="cloud c2" aria-hidden="true"></div>
+<div class="hill back" aria-hidden="true"></div>
+<div class="hill front" aria-hidden="true"></div>
+<div class="ground" aria-hidden="true"></div>
+
+<!-- 우측 상단: 환경 센서 위젯 -->
+<div class="env-panel" id="envPanel">
+  <div class="env-row" id="chipTemp">
+    <span class="env-icon">🌡️</span>
+    <span class="env-name">온도</span>
+    <strong class="env-val" id="tempVal">--°C</strong>
+  </div>
+  <div class="env-divider"></div>
+  <div class="env-row" id="chipCo2">
+    <span class="env-icon">🫧</span>
+    <span class="env-name">CO₂</span>
+    <strong class="env-val" id="co2Val">-- ppm</strong>
+    <span class="status-dot" id="airDot"></span>
+  </div>
+</div>
+
+<!-- 좌측: 미션 / 도감 -->
+<div class="side l1">
+  <button class="icon-btn" id="btnMission" aria-label="미션">
+    <svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>
+  </button>
+  <div class="label" id="missionLabel">미션 0/5</div>
+</div>
+<div class="side l2">
+  <button class="icon-btn" id="btnBook" aria-label="도감">
+    <svg viewBox="0 0 24 24"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3"/></svg>
+  </button>
+  <div class="label">도감</div>
+</div>
+
+
+
+  <!-- 식물 (총 11장 잎으로 풍성하게 레이어드된 관엽식물 SVG) -->
+  <div id="plantWrap" class="growing">
+
+<svg id="plant" viewBox="0 0 300 310">
+  <defs>
+    <linearGradient id="potGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#D9956A"/>
+      <stop offset="50%" stop-color="#C87D50"/>
+      <stop offset="100%" stop-color="#AD633E"/>
+    </linearGradient>
+    <linearGradient id="rimGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#E6A27A"/>
+      <stop offset="50%" stop-color="#D58B60"/>
+      <stop offset="100%" stop-color="#BE7449"/>
+    </linearGradient>
+    <linearGradient id="stemGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#4B8239"/>
+      <stop offset="50%" stop-color="#659C47"/>
+      <stop offset="100%" stop-color="#396A2D"/>
+    </linearGradient>
+    <linearGradient id="leafGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#8CCB65"/>
+      <stop offset="100%" stop-color="#4E923D"/>
+    </linearGradient>
+    <linearGradient id="leafDark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#579748"/>
+      <stop offset="100%" stop-color="#326B30"/>
+    </linearGradient>
+  </defs>
+
+  <ellipse cx="150" cy="296" rx="76" ry="9" fill="rgba(35,58,20,.22)"/>
+
+  <path d="M86 242 L214 242 L200 290 Q197 298 187 298 L113 298 Q103 298 100 290 Z" fill="url(#potGrad)"/>
+  <path d="M89 246 H211 L209 252 H91 Z" fill="rgba(95,45,20,.15)"/>
+  <rect x="78" y="226" width="144" height="20" rx="8" fill="url(#rimGrad)"/>
+  <ellipse cx="150" cy="233" rx="64" ry="9" fill="#60442F"/>
+  <path d="M102 234 Q150 226 198 234 Q179 241 121 239 Z" fill="#79563A"/>
+
+  <g id="plantBody">
+    <g id="plantSway">
+
+      <!-- 뒤쪽 잎 -->
+      <g class="leaf back L d1 grown-only" style="transform-origin:148px 207px">
+        <path class="blade" d="M148 207 C130 185 100 166 76 177 C61 184 65 204 82 215 C104 226 132 218 148 207 Z" fill="url(#leafDark)"/>
+        <path d="M145 207 Q108 196 77 183" stroke="#80B66A" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <g class="leaf back R d1 grown-only" style="transform-origin:152px 201px">
+        <path class="blade" d="M152 201 C170 179 194 157 216 165 C235 172 233 192 218 204 C199 218 172 211 152 201 Z" fill="#3F8138"/>
+        <path d="M156 201 Q192 184 222 173" stroke="#77B365" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <g class="leaf back L d3 grown-only" style="transform-origin:148px 143px">
+        <path class="blade" d="M148 143 C135 120 119 91 99 96 C79 100 78 119 91 135 C105 150 130 151 148 143 Z" fill="#477F39"/>
+        <path d="M145 142 Q119 119 99 103" stroke="#78AD5E" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <g class="leaf back R d3 grown-only" style="transform-origin:151px 132px">
+        <path class="blade" d="M151 132 C169 109 190 86 207 97 C223 108 215 126 202 138 C185 151 166 143 151 132 Z" fill="#4D8D3C"/>
+        <path d="M155 132 Q182 109 208 101" stroke="#82B96A" stroke-width="1.5" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <!-- 줄기와 가지 -->
+      <path d="M150 235 C145 213 154 193 150 171 C147 148 154 125 150 91" stroke="url(#stemGrad)" stroke-width="7" fill="none" stroke-linecap="round"/>
+
+      <g class="grown-only">
+        <path d="M150 195 Q128 177 107 168" stroke="#528A3C" stroke-width="4" fill="none" stroke-linecap="round"/>
+        <path d="M151 183 Q176 169 194 160" stroke="#528A3C" stroke-width="4" fill="none" stroke-linecap="round"/>
+        <path d="M151 147 Q130 127 117 112" stroke="#528A3C" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+        <path d="M150 126 Q171 110 181 94" stroke="#528A3C" stroke-width="3.5" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <!-- 아래쪽 잎 -->
+      <g class="leaf front L d2 grown-only" style="transform-origin:148px 215px">
+        <path class="blade" d="M148 215 C127 203 96 195 74 209 C59 219 71 239 94 241 C116 242 136 226 148 215 Z" fill="#579A43"/>
+        <path d="M144 216 Q111 220 76 224" stroke="#9AD47B" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <g class="leaf front R d2 grown-only" style="transform-origin:152px 211px">
+        <path class="blade" d="M152 211 C177 196 207 192 227 205 C244 217 231 236 209 238 C187 239 166 224 152 211 Z" fill="#65A94D"/>
+        <path d="M156 212 Q194 216 231 220" stroke="#A5DF86" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <!-- 왼쪽 중간 잎 -->
+      <g class="leaf front L d1" style="transform-origin:148px 174px">
+        <path class="blade" d="M148 174 C126 156 96 132 72 143 C52 152 59 174 78 187 C101 201 129 187 148 174 Z" fill="url(#leafGrad)"/>
+        <path d="M144 174 Q106 165 67 151" stroke="#B7E99B" stroke-width="2" fill="none" stroke-linecap="round"/>
+        <path d="M111 165 L97 151 M91 162 L79 153" stroke="#A9DB89" stroke-width="1.2" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <!-- 오른쪽 중간 잎 -->
+      <g class="leaf front R d1" style="transform-origin:152px 163px">
+        <path class="blade" d="M152 163 C177 145 204 120 225 134 C243 146 232 166 213 178 C193 190 169 175 152 163 Z" fill="#76B95A"/>
+        <path d="M157 162 Q193 152 230 140" stroke="#B5E994" stroke-width="2" fill="none" stroke-linecap="round"/>
+        <path d="M190 152 L202 139 M211 147 L221 139" stroke="#A4D985" stroke-width="1.2" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <!-- 왼쪽 위 잎 -->
+      <g class="leaf front L d3 grown-only" style="transform-origin:149px 127px">
+        <path class="blade" d="M149 127 C130 109 110 87 92 97 C76 106 84 125 99 137 C117 149 136 137 149 127 Z" fill="#79BD5C"/>
+        <path d="M145 127 Q120 113 92 103" stroke="#B6E89A" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <!-- 오른쪽 위 잎 -->
+      <g class="leaf front R d3 grown-only" style="transform-origin:151px 117px">
+        <path class="blade" d="M151 117 C169 99 192 79 208 90 C224 101 215 119 201 130 C183 142 165 128 151 117 Z" fill="#87C968"/>
+        <path d="M155 117 Q183 101 211 96" stroke="#C4F0A6" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <!-- 꼭대기 새순 -->
+      <g class="leaf front top" style="transform-origin:150px 94px">
+        <path class="blade" d="M150 99 C146 81 151 60 165 52 C181 60 183 79 171 91 C164 97 156 99 150 99 Z" fill="#9BD77A"/>
+        <path d="M152 94 Q161 76 165 57" stroke="#D0F6B6" stroke-width="1.8" fill="none" stroke-linecap="round"/>
+      </g>
+
+      <!-- 꽃과 꽃봉오리 -->
+      <g id="flower" transform="translate(150 64)">
+        <g transform="translate(-24 24) rotate(-24)">
+          <path d="M0 8 Q4 2 8 5" stroke="#4E8538" stroke-width="3" fill="none" stroke-linecap="round"/>
+          <path d="M0 0 C-8 -8 -6 -19 0 -22 C7 -18 7 -8 0 0 Z" fill="#FF9EB5"/>
+          <path d="M-5 1 Q0 5 5 1 L0 -3 Z" fill="#4E8538"/>
+        </g>
+
+        <g fill="#F59BB2">
+          <ellipse cx="0" cy="-17" rx="9" ry="19"/>
+          <ellipse cx="0" cy="-17" rx="9" ry="19" transform="rotate(72)"/>
+          <ellipse cx="0" cy="-17" rx="9" ry="19" transform="rotate(144)"/>
+          <ellipse cx="0" cy="-17" rx="9" ry="19" transform="rotate(216)"/>
+          <ellipse cx="0" cy="-17" rx="9" ry="19" transform="rotate(288)"/>
+        </g>
+
+        <g fill="#FFC6D4">
+          <ellipse cx="0" cy="-13" rx="5.5" ry="13" transform="rotate(36)"/>
+          <ellipse cx="0" cy="-13" rx="5.5" ry="13" transform="rotate(108)"/>
+          <ellipse cx="0" cy="-13" rx="5.5" ry="13" transform="rotate(180)"/>
+          <ellipse cx="0" cy="-13" rx="5.5" ry="13" transform="rotate(252)"/>
+          <ellipse cx="0" cy="-13" rx="5.5" ry="13" transform="rotate(324)"/>
+        </g>
+
+        <circle r="9" fill="#F5BD42"/>
+        <circle r="6.5" fill="#FFDB79"/>
+        <circle cx="-2" cy="-2" r="1.8" fill="#FFF7D6"/>
+      </g>
+
+      <!-- 고온 효과 -->
+      <g class="fx-hot">
+        <path d="M232 91 C232 91 225 101 225 106 A7 7 0 0 0 239 106 C239 101 232 91 232 91 Z" fill="#6EC2F7" stroke="#fff" stroke-width="1.5"/>
+        <path d="M67 116 C67 116 62 123 62 127 A5 5 0 0 0 72 127 C72 123 67 116 67 116 Z" fill="#6EC2F7" stroke="#fff" stroke-width="1.5"/>
+      </g>
+
+      <!-- 저온 효과 -->
+      <g class="fx-cold" stroke="#E8F8FF" stroke-width="2" stroke-linecap="round">
+        <path d="M74 102 V114 M68 108 H80 M70 104 L78 112 M78 104 L70 112"/>
+        <path d="M224 88 V98 M219 93 H229 M221 90 L227 96 M227 90 L221 96"/>
+      </g>
+
+    </g>
+  </g>
+</svg>
+
+ 
+
+  </div>
+
+  <!-- 성장도 -->
+  <div id="barWrap"><div id="barFill"></div></div>
+  <div id="barText">성장도 불러오는 중…</div>
+
+  <!-- 하단 액션 -->
+  <div class="actions">
+    <button class="act" id="btnWater">
+      <span class="circle"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 2.500C12 2.500 5.500 10 5.500 14.500a6.500 6.500 0 0 0 13 0C18.500 10 12 2.500 12 2.500Z"/></svg></span>
+      <span id="waterLabel">물주기 0회</span>
+    </button>
+    <button class="act mid idle" id="btnCollect">
+      <span class="circle"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.600" stroke-linecap="round" style="width:44px;height:44px">
+        <path class="wifi-wave" d="M2.500 9.500a14 14 0 0 1 19 0"/><path class="wifi-wave" d="M6 13a9 9 0 0 1 12 0"/><path class="wifi-wave" d="M9.300 16.300a4.300 4.300 0 0 1 5.400 0"/><circle cx="12" cy="19.500" r="1.200" fill="#fff"/></svg></span>
+      <span id="collectLabel">센서 수집</span>
+    </button>
+    <button class="act" id="btnNutri">
+      <span class="circle">
+        <svg viewBox="0 0 24 24"><rect x="9" y="1.500" width="6" height="3" rx="1" fill="#5A4A2A"/><path d="M8 5h8v2.200l1.500 2.300V20a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2V9.500L8 7.200Z" fill="#fff"/></svg>
+        <span id="badge" hidden>0</span>
+      </span>
+      <span>영양제 사용</span>
+    </button>
+  </div>
+
+  <!-- 영양제 선택 시트 -->
+  <div id="dim"></div>
+  <div id="sheet">
+    <h3>사용할 영양제를 선택하세요</h3>
+    <button class="grade" data-grade="basic"><span>일반 영양제<small>성장도 +10</small></span><span data-cnt="basic">0개</span></button>
+    <button class="grade" data-grade="advanced"><span>고급 영양제<small>성장도 +20</small></span><span data-cnt="advanced">0개</span></button>
+    <button class="grade" data-grade="premium"><span>최고급 영양제<small>성장도 +30</small></span><span data-cnt="premium">0개</span></button>
+    <button id="sheetClose">닫기</button>
+  </div>
+  <!-- 도감 시트 -->
+<div id="bookSheet">
+  <h3>식물 도감</h3>
+  <div id="bookList"></div>
+  <button id="bookClose">닫기</button>
+</div>
+  <div id="toast"></div>
+</div>
+
+<script>
+const CONFIG = {
+  BASE_URL: "http://10.0.2.2:5000/api/v1",
+  BLOOM_AT: 80,
+  SPROUT_UNTIL: 30,
+};
+
+const NATIVE = window.Android || null;
+const MOCK = !NATIVE && location.search.includes("mock");
+const callNative = (fn, ...a) => (NATIVE && typeof NATIVE[fn] === "function") ? NATIVE[fn](...a) : null;
+
+const $ = id => document.getElementById(id);
+const app = $("app"), plantWrap = $("plantWrap");
+
+function clientId() {
+  const id = callNative("getClientId");
+  if (id) return id;
+  try {
+    let v = localStorage.getItem("clientId");
+    if (!v) { v = "web-" + Math.random().toString(36).slice(2, 10); localStorage.setItem("clientId", v); }
+    return v;
+  } catch (e) { return "web-test"; }
+}
+async function api(path, method = "GET", body = null) {
+  const base = callNative("getBaseUrl") || CONFIG.BASE_URL;
+  const res = await fetch(base + path, {
+    method,
+    headers: { "Content-Type": "application/json", "X-Client-Id": clientId() },
+    body: body ? JSON.stringify(body) : (method === "POST" ? "{}" : undefined),
+  });
+  let json = null;
+  try { json = await res.json(); } catch (e) {}
+  if (!res.ok) { const err = new Error((json && json.message) || "요청 실패"); err.status = res.status; throw err; }
+  return json.data;
+}
+
+const mockState = { growth: 42, stage: "growing", temperatureC: 23.5, co2Ppm: 850,
+  environment: { temperature: "normal", co2: "normal" }, nutrients: { basic: 1, advanced: 2, premium: 0 }, waterAvailable: true };
+async function mockApi(path, method, body) {
+  if (path === "/game/state") return JSON.parse(JSON.stringify(mockState));
+  if (path === "/mission/current") return { distinctCount: 3, goal: 5, state: "collecting", reward: null };
+
+
+if (path === "/game/water") {
+  if (!mockState.waterAvailable) {
+    const e = new Error("오늘은 이미 물을 줬어요");
+    e.status = 409;
+    throw e;
+  }
+
+  // 개화 전에는 물주기로 성장도 79를 초과하지 않음
+  if (mockState.growth >= 79 && mockState.growth < 80) {
+    const e = new Error("개화 전 물주기 성장도 한도에 도달했어요");
+    e.status = 409;
+    throw e;
+  }
+
+  mockState.growth = Math.min(100, mockState.growth + 1);
+  mockState.waterAvailable = false;
+
+  return {
+    growth: mockState.growth,
+    waterAvailable: false,
+    stage: mockState.growth >= 80 ? "bloom" : "growing"
+  };
+}
+
+
+  if (path === "/game/nutrients") {
+    const add = { basic: 10, advanced: 20, premium: 30 }[body.grade];
+    if (!mockState.nutrients[body.grade]) { const e = new Error("해당 등급 영양제 없음"); e.status = 409; throw e; }
+    mockState.nutrients[body.grade]--; mockState.growth = Math.min(100, mockState.growth + add); return {};
+  }
+}
+const request = (p, m, b) => MOCK ? mockApi(p, m, b) : api(p, m, b);
+
+let state = null;
+
+function tempInfo(s) {
+  const k = s.environment && s.environment.temperature;
+  if (k === "high") return { cls: "hot",  text: "온도 · 더워요" };
+  if (k === "low")  return { cls: "cold", text: "온도 · 추워요" };
+  return { cls: "", text: "온도 · 적당해요" };
+}
+
+function co2Info(s) {
+  const k = s.environment && s.environment.co2;
+
+  if (k === "low") {
+    return { sky: "#CFE9A0", text: "CO₂ · 쾌적해요" };
+  }
+
+  if (k === "high") {
+    return { sky: "#C9CBC9", text: "CO₂ · 높아요" };
+  }
+
+  if (k === "normal") {
+    return { sky: "#F3E6A8", text: "CO₂ · 적정해요" };
+  }
+
+  return { sky: "#F4F1DF", text: "CO₂ · 확인 중" };
+}
+
+
+function render(s) {
+  state = s;
+  const stageCls = s.growth >= CONFIG.BLOOM_AT ? "bloom" : s.growth < CONFIG.SPROUT_UNTIL ? "sprout" : "growing";
+  const t = tempInfo(s), c = co2Info(s);
+  plantWrap.className = `${stageCls} ${t.cls}`.trim();
+  app.style.setProperty("--sky", c.sky);
+  
+$("tempVal").textContent =
+  s.temperatureC != null ? `${s.temperatureC}°C` : "--°C";
+
+$("co2Val").textContent =
+  s.co2Ppm != null ? `${s.co2Ppm} ppm` : "-- ppm";
+
+  $("barFill").style.width = Math.min(100, s.growth) + "%";
+  $("barText").textContent = s.growth >= CONFIG.BLOOM_AT
+    ? "활짝 피었어요! 🌸" : `개화까지 성장도 ${CONFIG.BLOOM_AT - s.growth} 남았어요`;
+
+ 
+const canWater = s.waterAvailable === true;
+
+$("waterLabel").textContent = canWater
+  ? "물주기 가능"
+  : "오늘 물주기 완료";
+
+$("btnWater").classList.toggle("off", !canWater);
+$("btnWater").disabled = !canWater;
+
+
+  const n = s.nutrients || {};
+  const total = (n.basic || 0) + (n.advanced || 0) + (n.premium || 0);
+  $("badge").hidden = total === 0; $("badge").textContent = total;
+  $("btnNutri").classList.toggle("off", total === 0);
+  ["basic", "advanced", "premium"].forEach(g => {
+    document.querySelector(`[data-cnt="${g}"]`).textContent = (n[g] || 0) + "개";
+    document.querySelector(`.grade[data-grade="${g}"]`).disabled = !(n[g] > 0);
+  });
+}
+
+function renderMission(m) {
+  if (!m) { $("missionLabel").textContent = "미션 0/5"; return; }
+  $("missionLabel").textContent = `미션 ${m.distinctCount}/${m.goal}`;
+  if (m.state === "completed" && m.reward) {
+    const g = { basic: "일반", advanced: "고급", premium: "최고급" }[m.reward.grade] || "";
+    setNotice(`${g} 영양제를 받았어요`);
+  }
+}
+
+function setCollecting(on) {
+  $("btnCollect").classList.toggle("on", !!on);
+  $("btnCollect").classList.toggle("idle", !on);
+  $("collectLabel").textContent = on ? "수집 중" : "센서 수집";
+}
+function setNotice(text) { const n = $("notice"); n.textContent = text; n.hidden = !text; }
+
+let toastTimer;
+function toast(msg) {
+  const t = $("toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 1800);
+}
+
+async function refreshState() {
+  try { render(await request("/game/state")); }
+  catch (e) { toast(e.status === 404 ? "게임 상태가 없어요" : "서버에 연결할 수 없어요"); }
+}
+async function refreshMission() {
+  try { renderMission(await request("/mission/current")); }
+  catch (e) { renderMission(null); }
+}
+function refreshAll() { refreshState(); refreshMission(); }
+
+let busy = false;
+async function act(fn) { if (busy) return; busy = true; try { await fn(); } finally { busy = false; } }
+
+$("btnWater").onclick = () => act(async () => {
+  if (state && !state.waterAvailable) return toast("오늘은 이미 물을 줬어요");
+  try { await request("/game/water", "POST"); toast("물을 줬어요 💧 성장도 +1"); await refreshState(); }
+  catch (e) { toast(e.status === 409 ? "오늘은 이미 물을 줬어요" : "물주기에 실패했어요"); await refreshState(); }
+});
+
+$("btnNutri").onclick = () => {
+  const n = state && state.nutrients || {};
+  if (!((n.basic || 0) + (n.advanced || 0) + (n.premium || 0))) return toast("가진 영양제가 없어요");
+  app.classList.add("sheet-open");
+};
+const closeSheet = () => app.classList.remove("sheet-open", "book-open");
+$("dim").onclick = closeSheet; $("sheetClose").onclick = closeSheet;
+document.querySelectorAll(".grade").forEach(btn => btn.onclick = () => act(async () => {
+  const grade = btn.dataset.grade; closeSheet();
+  try { await request("/game/nutrients", "POST", { grade }); toast("영양제를 사용했어요 ✨"); }
+  catch (e) { toast(e.status === 409 ? "해당 등급 영양제가 없어요" : "영양제 사용에 실패했어요"); }
+  await refreshState();
+}));
+
+$("btnCollect").onclick = () => {
+  if (NATIVE) callNative("openCollection");
+  else location.href = "collection.html" + (MOCK ? "?mock" : "");
+};
+$("btnMission").onclick = () => {
+  if (NATIVE) callNative("openMission");
+  else location.href = "mission.html" + (MOCK ? "?mock" : "");
+};
+$("btnMap").onclick     = () => callNative("openSensorMap")  ?? toast("센서 지도는 준비 중이에요");
+const BOOK = [
+  { icon: "🌱", name: "새싹",        desc: `성장도 0 ~ ${CONFIG.SPROUT_UNTIL - 1}`,               from: 0 },
+  { icon: "🪴", name: "자라는 식물",  desc: `성장도 ${CONFIG.SPROUT_UNTIL} ~ ${CONFIG.BLOOM_AT - 1}`, from: CONFIG.SPROUT_UNTIL },
+  { icon: "🌸", name: "활짝 핀 꽃",   desc: `성장도 ${CONFIG.BLOOM_AT} 이상`,                       from: CONFIG.BLOOM_AT },
+];
+function renderBook() {
+  const g = state ? state.growth : 0;
+  $("bookList").innerHTML = BOOK.map(b => {
+    const open = g >= b.from;
+    return `<div class="book-item ${open ? "" : "locked"}">
+      <span class="book-icon">${open ? b.icon : "🔒"}</span>
+      <div><b>${open ? b.name : "???"}</b><small>${open ? b.desc : "아직 만나지 못했어요"}</small></div>
+    </div>`;
+  }).join("");
+}
+$("btnBook").onclick = () => { renderBook(); app.classList.add("book-open"); };
+$("bookClose").onclick = closeSheet;
+$("btnBack").onclick    = () => callNative("finishScreen")   ?? history.back();
+
+setCollecting(MOCK || !!callNative("isCollecting"));
+if (MOCK) setNotice("[닉네임]님이 9분 전 고급 영양제를 받았어요");
+refreshAll();
+setInterval(refreshState, 5 * 60 * 1000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshAll(); });
+window.addEventListener("pageshow", e => { if (e.persisted) refreshAll(); });
+</script>
+</body>
+</html>
