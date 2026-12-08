@@ -23,7 +23,8 @@ class ServerCollectionBackendTest {
     private val listener = RecordingListener()
     private var now = 1_764_000_000_000L // 2025-11-24T16:00:00Z
     private var nextId = 0
-    private val campus = FakeCampus()
+    private val campus = FakeCampus(http.calls)
+    private val five = listOf("sensor 01", "sensor 02", "sensor 03", "sensor 04", "sensor 05")
     private val backend = ServerCollectionBackend(
         api = http,
         campusApi = campus,
@@ -171,7 +172,7 @@ class ServerCollectionBackendTest {
         backend.start(listener)
         backend.record(reading("sensor 18", 25.1, 710, -65))
         backend.stop()
-        assertEquals(listOf("start", "batch:cs1", "close:cs1"), http.calls)
+        assertEquals(listOf("start", "batch:cs1", "API-05", "close:cs1"), http.calls)
         assertEquals("", store.getString("collection_session_id"))
         assertTrue(worker.cancelled)
         backend.record(reading("sensor 18", 25.1, 710, -65)) // 정지 후 값은 받지 않는다
@@ -184,15 +185,32 @@ class ServerCollectionBackendTest {
         http.batchResults += ApiResult.NetworkError(IOException("offline"))
         worker.tick()
         backend.stop()
-        assertEquals(listOf("start", "batch:cs1", "batch:cs1", "close:cs1"), http.calls)
+        assertEquals(listOf("start", "batch:cs1", "batch:cs1", "API-05", "close:cs1"), http.calls)
         assertEquals(http.batches[0], http.batches[1])
     }
 
-    @Test fun fiveDistinctSensorsSubmitCompletionAndNotifyAfterApproval() {
+    @Test fun fiveDistinctSensorsDuringCollectionOnlyReportProgress() {
+        campus.candidates = five
+        backend.start(listener)
+        for ((count, id) in five.withIndex()) {
+            backend.record(reading(id, 20.0, 500, -60))
+            http.batchResults += ApiResult.Success(BatchResponse(1, 0, count + 1, false))
+            worker.tick()
+        }
+        http.batchResults += ApiResult.Success(BatchResponse(0, 0, 5, false))
+        worker.tick() // 늘지 않으면 다시 알리지 않는다
+        assertTrue(http.batches.all { JSONObject(it.second).isNull("completion") })
+        assertEquals(0, campus.missionCalls) // 수집 중에는 API-05 를 부르지 않는다
+        assertEquals(0, listener.completed)
+        assertEquals(listOf(1 to 5, 2 to 5, 3 to 5, 4 to 5, 5 to 5), listener.progress)
+    }
+
+    @Test fun stopFlushesBatchThenSubmitsCompletionThenCloses() {
+        campus.candidates = five
         backend.start(listener)
         backend.record(reading("sensor 01", 20.0, 500, -60))
-        http.batchResults += ApiResult.Success(BatchResponse(1, 0, 5, false))
-        worker.tick()
+        backend.stop()
+        assertEquals(listOf("start", "batch:cs1", "API-05", "batch:cs1", "close:cs1"), http.calls)
 
         val completion = JSONObject(http.batches.last().second)
         assertEquals("b2", completion.getString("batchId"))
@@ -204,38 +222,46 @@ class ServerCollectionBackendTest {
         assertEquals(1, listener.completed)
     }
 
-    @Test fun completionNetworkErrorIsResentWithSameBatchIdAndNotifiedOnce() {
+    @Test fun stopWithSevenCandidatesSubmitsMaximumCombination() {
+        campus.candidates = listOf("sensor 06") + five + "sensor 10"
         backend.start(listener)
-        backend.record(reading("sensor 01", 20.0, 500, -60))
-        http.batchResults += ApiResult.Success(BatchResponse(1, 0, 5, false))
-        http.batchResults += ApiResult.NetworkError(IOException("offline"))
-        worker.tick()
-        assertEquals(0, listener.completed)
-        worker.tick() // 새 측정값이 없어도 미뤄진 완료 요청을 다시 보낸다
-        assertEquals(http.batches[1], http.batches[2])
+        backend.stop()
+        val ids = JSONObject(http.batches.single().second).getJSONObject("completion").getJSONArray("sensorIds")
+        val selected = List(ids.length()) { ids.getString(it) }.toSet()
+        assertEquals(5, selected.size)
+        assertFalse("가운데 센서는 최대 조합에서 빠진다", "sensor 06" in selected)
         assertEquals(1, listener.completed)
-        worker.tick()
-        assertEquals(3, http.batches.size)
     }
 
-    @Test fun rejectedCompletionReportsErrorWithoutNotifying() {
+    @Test fun stopWithFourCandidatesSendsNoCompletionAndReportsProgress() {
+        campus.candidates = five.take(4)
         backend.start(listener)
         backend.record(reading("sensor 01", 20.0, 500, -60))
-        http.batchResults += ApiResult.Success(BatchResponse(1, 0, 5, false))
+        backend.stop()
+        assertEquals(listOf("start", "batch:cs1", "API-05", "close:cs1"), http.calls)
+        assertTrue(http.batches.all { JSONObject(it.second).isNull("completion") })
+        assertEquals(0, listener.completed)
+        assertEquals(4 to 5, listener.progress.last())
+    }
+
+    @Test fun completionNetworkErrorIsResentWithSameBatchIdDuringStop() {
+        campus.candidates = five
+        backend.start(listener)
+        http.batchResults += ApiResult.NetworkError(IOException("offline"))
+        backend.stop()
+        assertEquals(listOf("start", "API-05", "batch:cs1", "batch:cs1", "close:cs1"), http.calls)
+        assertEquals(http.batches[0], http.batches[1])
+        assertEquals(1, listener.completed)
+    }
+
+    @Test fun rejectedCompletionIsNotResent() {
+        campus.candidates = five
+        backend.start(listener)
         http.batchResults += ApiResult.HttpError(422, "최대 평균 거리 조합을 선택해야 합니다.")
-        worker.tick()
+        backend.stop()
+        assertEquals(listOf("start", "API-05", "batch:cs1", "close:cs1"), http.calls)
         assertEquals(0, listener.completed)
         assertEquals(1, listener.errors)
-    }
-
-    @Test fun stopFlushIncludesCompletionBeforeClose() {
-        backend.start(listener)
-        backend.record(reading("sensor 01", 20.0, 500, -60))
-        http.batchResults += ApiResult.Success(BatchResponse(1, 0, 5, false))
-        backend.stop()
-        assertEquals(listOf("start", "batch:cs1", "batch:cs1", "close:cs1"), http.calls)
-        assertFalse(JSONObject(http.batches[1].second).isNull("completion"))
-        assertEquals(1, listener.completed)
     }
 
     @Test fun newSessionResetsState() {
@@ -280,9 +306,11 @@ class ServerCollectionBackendTest {
         }
     }
 
-    private class FakeCampus : CampusApi {
+    /** API-01·API-05. 미션 후보는 기본으로 없다 (종료 시 완료 요청 없음). */
+    private class FakeCampus(private val calls: MutableList<String>) : CampusApi {
         var sensorCalls = 0
-        private val candidates = listOf("sensor 01", "sensor 02", "sensor 03", "sensor 04", "sensor 05")
+        var missionCalls = 0
+        var candidates: List<String> = emptyList()
         private val sensors = listOf(
             SensorInfo("sensor 07", null, null, true), // 설치 좌표 없음: 측정값은 받지만 미션 후보는 아님
             SensorInfo("sensor 18", null, null, true),
@@ -291,11 +319,16 @@ class ServerCollectionBackendTest {
             SensorInfo("sensor 02", 36.6290, 127.4560, true),
             SensorInfo("sensor 03", 36.6280, 127.4575, true),
             SensorInfo("sensor 04", 36.6275, 127.4550, true),
-            SensorInfo("sensor 05", 36.6295, 127.4580, true)
+            SensorInfo("sensor 05", 36.6295, 127.4580, true),
+            SensorInfo("sensor 06", 36.6285, 127.4565, true), // 가운데
+            SensorInfo("sensor 10", 36.6281, 127.4561, true) // sensor 01 바로 옆
         )
         override fun fetchSensors(): ApiResult<List<SensorInfo>> = ApiResult.Success(sensors).also { sensorCalls++ }
-        override fun fetchCurrentMission(): ApiResult<MissionSnapshot> =
-            ApiResult.Success(MissionSnapshot("m1", candidates, 5, 5, "collecting"))
+        override fun fetchCurrentMission(): ApiResult<MissionSnapshot> {
+            missionCalls++
+            calls += "API-05"
+            return ApiResult.Success(MissionSnapshot("m1", candidates, candidates.size, 5, "collecting"))
+        }
     }
 
     /** 작업을 바로 실행하고, 반복 작업은 tick() 으로 직접 돌린다. */
@@ -324,9 +357,11 @@ class ServerCollectionBackendTest {
         var recovered = 0
         var startFailures = 0
         var completed = 0
+        val progress = mutableListOf<Pair<Int, Int>>()
         override fun onServerError() { errors++ }
         override fun onServerRecovered() { recovered++ }
         override fun onStartFailed() { startFailures++ }
         override fun onMissionCompleted() { completed++ }
+        override fun onMissionProgress(collected: Int, goal: Int) { progress += collected to goal }
     }
 }

@@ -55,8 +55,10 @@ class ExecutorBackendWorker(
  * - 10초마다 센서별 마지막 측정값 1개씩을 API-03 배치로 보낸다. measuredAt 은 휴대전화 UTC,
  *   batchId 는 UUID. 네트워크 오류·5xx 면 같은 batchId·같은 본문으로 다시 보내고, 4xx 면 버리고
  *   SERVER_ERROR 를 알린다.
- * - 응답의 distinctCount 로 [MissionCompletionFlow] 를 진행하고, 완료 요청도 이 클래스가 보낸다.
- * - 수집 종료 시 남은 배치와 완료 요청을 보낸 뒤 API-04 로 세션을 닫는다.
+ * - 응답의 distinctCount 가 늘면 진행 상황만 알린다. 5 이상이 되어도 완료 요청은 보내지 않는다 (B안).
+ * - 수집 종료 시: 남은 배치를 보냄 → [MissionCompletionFlow.finish] (API-05 후보 + API-01 좌표 →
+ *   최대 평균 거리 5개 → API-03 완료 요청) → API-04 로 세션을 닫는다. 후보가 5개 미만이면
+ *   완료 요청 없이 진행 상황(N/5)을 알린다.
  *
  * [record] 만 메인 스레드에서 호출되고, 나머지 상태는 [worker] 스레드에서만 다룬다.
  */
@@ -91,6 +93,8 @@ class ServerCollectionBackend(
     private var serverError = false
     /** API-01 로 받은 사용 가능한 센서 ID. 조회에 실패하면 null (거르지 않음). */
     private var registeredSensors: Set<String>? = null
+    /** 마지막으로 알린 distinctCount. 늘었을 때만 다시 알린다. */
+    private var reportedDistinctCount = 0
 
     override fun start(listener: CollectionBackend.Listener) {
         accepting = true
@@ -103,6 +107,7 @@ class ServerCollectionBackend(
             pendingCompletion = null
             serverError = false
             registeredSensors = null
+            reportedDistinctCount = 0
             flow.reset()
             openSession()
         }
@@ -201,11 +206,7 @@ class ServerCollectionBackend(
             val id = newBatchId()
             PendingBatch(id, BatchJson.measurements(id, readings))
         }
-        if (batch == null) {
-            // 보낼 측정값이 없어도 미뤄진 완료 요청은 다시 보낸다.
-            if (flow.hasPending) handle(flow.retryPending())
-            return
-        }
+        if (batch == null) return
         pendingBatch = batch
         when (val result = api.sendBatch(session, batch.body)) {
             is ApiResult.Success -> {
@@ -213,7 +214,7 @@ class ServerCollectionBackend(
                 log("API-03 ${batch.batchId} 전송 성공 (accepted=${result.data.accepted}, " +
                     "rejected=${result.data.rejected}, distinctCount=${result.data.distinctCount})")
                 reportRecovered()
-                handle(flow.onDistinctCount(result.data.distinctCount))
+                reportProgress(result.data.distinctCount)
             }
             is ApiResult.NetworkError -> reportError("API-03 ${batch.batchId} 네트워크 오류, 재전송 예정: ${result.cause}")
             is ApiResult.HttpError -> if (result.code >= 500) {
@@ -252,31 +253,49 @@ class ServerCollectionBackend(
         }
     }
 
-    private fun handle(outcome: MissionOutcome) {
+    /** 수집 중 진행 상황: 서버가 인정한 후보 수가 늘었을 때만 알린다. */
+    private fun reportProgress(distinctCount: Int) {
+        if (distinctCount <= reportedDistinctCount) return
+        reportedDistinctCount = distinctCount
+        val target = listener
+        main { target?.onMissionProgress(distinctCount, MissionTracker.GOAL) }
+    }
+
+    /** 수집 종료 시 완료 판단: 미뤄지면 같은 요청을 [FLUSH_ATTEMPTS] 번까지 다시 보낸다. */
+    private fun finishMission() {
+        var outcome = flow.finish()
+        var attempt = 1
+        while (outcome == MissionOutcome.RetryLater && attempt < FLUSH_ATTEMPTS && sessionId != null) {
+            outcome = flow.retryPending()
+            attempt++
+        }
         when (outcome) {
             MissionOutcome.Completed -> {
                 val target = listener
                 main { target?.onMissionCompleted() }
             }
+            is MissionOutcome.NotEnough -> {
+                log("후보 ${outcome.collected}/${outcome.goal}개: 완료 요청을 보내지 않음")
+                val target = listener
+                main { target?.onMissionProgress(outcome.collected, outcome.goal) }
+            }
             MissionOutcome.Rejected -> reportError("미션 완료 요청이 거절됨")
-            MissionOutcome.RetryLater -> reportError("미션 완료 요청 재전송 예정")
-            MissionOutcome.LookupFailed -> log("API-05/API-01 조회 실패, 다음 응답에서 다시 시도")
+            MissionOutcome.RetryLater -> reportError("미션 완료 요청을 보내지 못함")
+            MissionOutcome.LookupFailed -> reportError("API-05/API-01 조회 실패: 완료 요청을 보내지 못함")
             MissionOutcome.Waiting, MissionOutcome.AlreadyCompleted -> Unit
         }
     }
 
-    /** 수집 종료: 남은 배치·완료 요청을 보낸 뒤 API-04. */
+    /** 수집 종료: 남은 배치 flush → 완료 판단·요청 → API-04. */
     internal fun flushAndClose() {
         val session = sessionId
         if (session != null) {
             for (attempt in 1..FLUSH_ATTEMPTS) {
-                when {
-                    pendingBatch != null || hasReadings() -> sendMeasurements()
-                    flow.hasPending -> handle(flow.retryPending())
-                    else -> break
-                }
+                if (pendingBatch == null && !hasReadings()) break
+                sendMeasurements()
                 if (sessionId == null) break
             }
+            if (sessionId != null) finishMission()
             when (val closed = api.closeSession(session)) {
                 is ApiResult.Success -> {
                     log("API-04 세션 종료 $session")
