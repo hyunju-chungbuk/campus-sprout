@@ -149,6 +149,17 @@ class CollectionControllerTest {
         assertEquals(1, scripts.count { it.endsWith("window.onMissionCompleted();") })
     }
 
+    @Test fun missionProgressIsShownWithSetNoticeEvenAfterStop() {
+        val c = newController()
+        c.start()
+        backend.listener!!.onMissionProgress(3, 5)
+        assertEquals("센서 3/5개 수집됨", notices().last())
+        c.stop() // 정지 후 백엔드가 후보 부족을 알려도 보여 준다
+        backend.listener!!.onMissionProgress(4, 5)
+        assertEquals("센서 4/5개 수집됨", notices().last())
+        assertTrue(scripts.none { it.endsWith("window.onMissionCompleted();") })
+    }
+
     @Test fun readingsOnlyWhileCollectingGoToScreenAndBackend() {
         val c = newController()
         val reading = SensorReading("sensor 01", 20.0, 500, 0L, rssi = -60)

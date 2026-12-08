@@ -38,6 +38,9 @@ object Notices {
     const val MISSION_COMPLETED = "미션 완료!"
     const val NOT_READY = "준비 중이에요"
 
+    /** 미션 진행 상황. 예: "센서 3/5개 수집됨". */
+    fun sensorsCollected(collected: Int, goal: Int): String = "센서 $collected/${goal}개 수집됨"
+
     fun forError(error: CollectionError): String = when (error) {
         CollectionError.PERMISSION_DENIED -> PERMISSION_DENIED
         CollectionError.BLUETOOTH_OFF -> BLUETOOTH_OFF
