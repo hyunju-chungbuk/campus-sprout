@@ -3,8 +3,15 @@ package com.example.blescanner.data.api
 /** 자체 서버 호출 결과 (docs/api-spec 공통 응답 {status, message, data}). */
 sealed interface ApiResult<out T> {
     data class Success<T>(val data: T) : ApiResult<T>
-    /** 서버가 2xx 가 아닌 상태 코드로 응답함. */
-    data class HttpError(val code: Int, val message: String) : ApiResult<Nothing>
+    /**
+     * 서버가 2xx 가 아닌 상태 코드로 응답함. API-03 에서 측정값이 모두 거부되면(422/404)
+     * 서버가 data.rejectedMeasurements 로 거부 사유를 함께 보낸다.
+     */
+    data class HttpError(
+        val code: Int,
+        val message: String,
+        val rejectedMeasurements: List<RejectedMeasurement> = emptyList()
+    ) : ApiResult<Nothing>
     /** 쓸 수 있는 응답이 없음 (연결 실패, 시간 초과, 읽을 수 없는 본문). 재시도해도 안전하다. */
     data class NetworkError(val cause: Throwable) : ApiResult<Nothing>
 }

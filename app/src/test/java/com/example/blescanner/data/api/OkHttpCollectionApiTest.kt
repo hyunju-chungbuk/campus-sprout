@@ -86,6 +86,31 @@ class OkHttpCollectionApiTest {
         assertEquals(85.0, completion.getDouble("averageDistanceMeters"), 0.0)
     }
 
+    /** submit_batch: 일부 거부면 200 + data.rejectedMeasurements[{index, reason, measurement}]. */
+    @Test fun partialRejectionsAreParsedFromSuccessResponse() {
+        server.enqueue(json(200, """{"status":"OK","message":"성공","data":{"accepted":1,"rejected":1,""" +
+            """"missionId":"m001","distinctCount":3,"goal":5,"reward":null,"rejectedMeasurements":[""" +
+            """{"index":1,"reason":"future_measured_at","measurement":{"sensorId":"sensor 07",""" +
+            """"measuredAt":"2026-11-30T05:02:00Z","temperatureC":23.0,"co2Ppm":812,"rssi":null}}]}}"""))
+        val result = api.sendBatch("cs001", "{}") as ApiResult.Success
+        assertEquals(listOf(RejectedMeasurement(1, "sensor 07", "future_measured_at")), result.data.rejectedMeasurements)
+        assertEquals(1, result.data.rejected)
+    }
+
+    /** routes_collection.store_measurements: 전체 거부면 422(또는 404) + data.rejectedMeasurements. */
+    @Test fun allRejectedErrorCarriesRejections() {
+        server.enqueue(json(422, """{"status":"ERROR","message":"유효한 측정값이 없습니다.","data":{"rejectedMeasurements":[""" +
+            """{"index":0,"reason":"before_collection_start","measurement":{"sensorId":"sensor 18"}},""" +
+            """{"index":1,"reason":"invalid_measurement","measurement":null}]}}"""))
+        assertEquals(
+            ApiResult.HttpError(422, "유효한 측정값이 없습니다.", listOf(
+                RejectedMeasurement(0, "sensor 18", "before_collection_start"),
+                RejectedMeasurement(1, null, "invalid_measurement")
+            )),
+            api.sendBatch("cs001", "{}")
+        )
+    }
+
     @Test fun closeSessionPostsEmptyJson() {
         server.enqueue(json(200, """{"status":"OK","message":"성공","data":{"sessionId":"cs001","state":"closed"}}"""))
         assertEquals(ApiResult.Success(Unit), api.closeSession("cs001"))

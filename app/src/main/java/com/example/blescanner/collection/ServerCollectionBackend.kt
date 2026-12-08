@@ -6,6 +6,7 @@ import com.example.blescanner.data.api.ApiResult
 import com.example.blescanner.data.api.BatchJson
 import com.example.blescanner.data.api.CampusApi
 import com.example.blescanner.data.api.CollectionApi
+import com.example.blescanner.data.api.RejectedMeasurement
 import com.example.blescanner.data.api.TimedReading
 import java.util.UUID
 import java.util.concurrent.Executors
@@ -52,9 +53,12 @@ class ExecutorBackendWorker(
  *   이 호출이 없으면 측정값이 "등록되지 않은 센서"로 거절된다 (FR-01). 받은 목록에 없거나 사용 불가인
  *   센서의 측정값은 배치에서 뺀다.
  * - API-02 로 세션을 만든다. 409(이미 수집 중)이면 저장해 둔 sessionId 를 API-04 로 닫고 다시 만든다.
- * - 10초마다 센서별 마지막 측정값 1개씩을 API-03 배치로 보낸다. measuredAt 은 휴대전화 UTC,
+ * - 10초마다 센서별 마지막 측정값 1개씩을 API-03 배치로 보낸다. measuredAt 은 [MeasuredAtPolicy] 로
+ *   센서 시각 또는 휴대전화 시각(UTC)을 고르고, 같은 센서 시각은 다시 보내지 않는다.
  *   batchId 는 UUID. 네트워크 오류·5xx 면 같은 batchId·같은 본문으로 다시 보내고, 4xx 면 버리고
  *   SERVER_ERROR 를 알린다.
+ * - 응답의 rejectedMeasurements 는 (sensorId, 사유)로 로그에 남기고 센다. 배치 전체가 거부되면(422/404 +
+ *   rejectedMeasurements) 다시 보내지 않고 "일부 측정값이 거부됐어요" 를 알린다.
  * - 응답의 distinctCount 가 늘면 진행 상황만 알린다. 5 이상이 되어도 완료 요청은 보내지 않는다 (B안).
  * - 수집 종료 시: 남은 배치를 보냄 → [MissionCompletionFlow.finish] (API-05 후보 + API-01 좌표 →
  *   최대 평균 거리 5개 → API-03 완료 요청) → API-04 로 세션을 닫는다. 후보가 5개 미만이면
@@ -74,13 +78,15 @@ class ServerCollectionBackend(
 ) : CollectionBackend, CompletionSender {
 
     private class PendingBatch(val batchId: String, val body: String)
+    /** 휴대전화가 측정값을 받은 시각 + 측정값. measuredAt 은 배치를 만들 때 고른다. */
+    private data class Received(val reading: SensorReading, val receivedAtMillis: Long)
     private class PendingCompletion(val completion: MissionCompletion, val batchId: String, val body: String)
 
     private val flow = MissionCompletionFlow(campusApi, this)
 
     private val lock = Any()
     /** 센서별 마지막 측정값. 다음 배치에 들어간다. */
-    private val latest = LinkedHashMap<String, TimedReading>()
+    private val latest = LinkedHashMap<String, Received>()
     @Volatile private var accepting = false
     /** 메인 스레드(start/stop)에서만 다룬다. */
     private var stopRepeat: (() -> Unit)? = null
@@ -95,6 +101,17 @@ class ServerCollectionBackend(
     private var registeredSensors: Set<String>? = null
     /** 마지막으로 알린 distinctCount. 늘었을 때만 다시 알린다. */
     private var reportedDistinctCount = 0
+    /** 휴대전화 기준 세션 시작 시각 (API-02 성공). [MeasuredAtPolicy] 에 쓴다. */
+    private var sessionStartMillis: Long? = null
+    /** 센서별로 마지막에 보낸 센서 시각 measuredAt. 같은 관측을 다시 보내면 서버가 duplicate_observation 으로 거부한다. */
+    private val lastSentMeasuredAt = HashMap<String, Long>()
+    /** 이번 세션에서 서버가 거부한 측정값 수. */
+    private var rejectedCount = 0
+    /** 전체 거부 안내를 이미 보였는지. 측정값이 다시 받아들여지면 초기화한다. */
+    private var rejectionNoticeShown = false
+
+    /** 테스트용: 이번 세션에서 거부된 측정값 수. */
+    internal val rejectedMeasurementCount: Int get() = rejectedCount
 
     override fun start(listener: CollectionBackend.Listener) {
         accepting = true
@@ -108,6 +125,10 @@ class ServerCollectionBackend(
             serverError = false
             registeredSensors = null
             reportedDistinctCount = 0
+            sessionStartMillis = null
+            lastSentMeasuredAt.clear()
+            rejectedCount = 0
+            rejectionNoticeShown = false
             flow.reset()
             openSession()
         }
@@ -124,7 +145,7 @@ class ServerCollectionBackend(
     /** 정규화된 유효 측정값. 센서별로 마지막 값만 남긴다. */
     override fun record(reading: SensorReading) {
         if (!accepting) return
-        synchronized(lock) { latest[reading.sensorId] = TimedReading(reading, clock()) }
+        synchronized(lock) { latest[reading.sensorId] = Received(reading, clock()) }
     }
 
     // ---- 아래는 작업 스레드에서만 호출 ----
@@ -194,6 +215,7 @@ class ServerCollectionBackend(
 
     private fun onSessionOpened(id: String) {
         sessionId = id
+        sessionStartMillis = clock()
         sessionStore.putString(SESSION_KEY, id)
         log("API-02 세션 시작 $id")
         reportRecovered()
@@ -213,12 +235,21 @@ class ServerCollectionBackend(
                 pendingBatch = null
                 log("API-03 ${batch.batchId} 전송 성공 (accepted=${result.data.accepted}, " +
                     "rejected=${result.data.rejected}, distinctCount=${result.data.distinctCount})")
+                logRejections(batch.batchId, result.data.rejectedMeasurements)
+                if (result.data.accepted > 0) rejectionNoticeShown = false
                 reportRecovered()
                 reportProgress(result.data.distinctCount)
             }
             is ApiResult.NetworkError -> reportError("API-03 ${batch.batchId} 네트워크 오류, 재전송 예정: ${result.cause}")
             is ApiResult.HttpError -> if (result.code >= 500) {
                 reportError("API-03 ${batch.batchId} ${result.code}, 재전송 예정")
+            } else if (result.rejectedMeasurements.isNotEmpty()) {
+                // 서버는 정상: 보낸 측정값이 모두 거부됨. 같은 내용을 다시 보내도 또 거부되므로 버린다.
+                pendingBatch = null
+                log("API-03 ${batch.batchId} ${result.code} ${result.message}: 측정값 전체 거부, 배치 폐기")
+                logRejections(batch.batchId, result.rejectedMeasurements)
+                reportRecovered()
+                notifyAllRejected()
             } else {
                 pendingBatch = null
                 if ((result.code == 404 || result.code == 409) && SESSION_WORD in result.message) {
@@ -251,6 +282,22 @@ class ServerCollectionBackend(
                 CompletionResult.REJECTED
             }
         }
+    }
+
+    private fun logRejections(batchId: String, rejections: List<RejectedMeasurement>) {
+        if (rejections.isEmpty()) return
+        rejectedCount += rejections.size
+        for (rejection in rejections) {
+            log("API-03 $batchId 거부: sensorId=${rejection.sensorId ?: "?"}, 사유=${rejection.reason}")
+        }
+        log("API-03 이번 세션 거부 누적 ${rejectedCount}개")
+    }
+
+    private fun notifyAllRejected() {
+        if (rejectionNoticeShown) return
+        rejectionNoticeShown = true
+        val target = listener
+        main { target?.onMeasurementsRejected() }
     }
 
     /** 수집 중 진행 상황: 서버가 인정한 후보 수가 늘었을 때만 알린다. */
@@ -296,6 +343,7 @@ class ServerCollectionBackend(
                 if (sessionId == null) break
             }
             if (sessionId != null) finishMission()
+            if (rejectedCount > 0) log("세션 $session 에서 거부된 측정값 ${rejectedCount}개")
             when (val closed = api.closeSession(session)) {
                 is ApiResult.Success -> {
                     log("API-04 세션 종료 $session")
@@ -314,11 +362,33 @@ class ServerCollectionBackend(
         synchronized(lock) { latest.clear() }
     }
 
+    /**
+     * 센서별 마지막 측정값(받은 시각 포함)을 배치용으로 바꾼다: 등록된 센서만 남기고, measuredAt 을 고르고,
+     * 이미 보낸 (센서, 시각) 은 뺀다. 어느 시각을 썼는지 로그에 남긴다.
+     */
     private fun takeSnapshot(): List<TimedReading>? {
-        val readings = synchronized(lock) { latest.values.toList().also { latest.clear() } }
+        val received = synchronized(lock) { latest.values.toList().also { latest.clear() } }
         val known = registeredSensors
-        val usable = if (known == null) readings else readings.filter { it.reading.sensorId in known }
-        return usable.ifEmpty { null }
+        val usable = if (known == null) received else received.filter { it.reading.sensorId in known }
+        val notes = ArrayList<String>()
+        val readings = usable.mapNotNull { (reading, receivedAt) ->
+            val choice = MeasuredAtPolicy.choose(reading.deviceTimestamp, receivedAt, sessionStartMillis)
+            val id = reading.sensorId
+            notes += if (choice.source == MeasuredAtPolicy.Source.SENSOR) {
+                // 센서가 같은 광고를 다시 보낸 것: 서버가 duplicate_observation 으로 거부하므로 보내지 않는다.
+                if (lastSentMeasuredAt[id] == choice.millis) {
+                    notes += "$id=같은 센서 시각 생략"
+                    return@mapNotNull null
+                }
+                lastSentMeasuredAt[id] = choice.millis
+                "$id=${choice.source.label}"
+            } else {
+                "$id=${choice.source.label}(센서 차이 ${choice.sensorSkewMillis / 1000}초)"
+            }
+            TimedReading(reading, choice.millis)
+        }
+        if (notes.isNotEmpty()) log("measuredAt: ${notes.joinToString(", ")}")
+        return readings.ifEmpty { null }
     }
 
     private fun hasReadings(): Boolean = synchronized(lock) { latest.isNotEmpty() }

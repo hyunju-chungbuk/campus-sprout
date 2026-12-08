@@ -53,6 +53,8 @@ interface CollectionBackend {
          * 수집 중 후보가 늘었을 때와, 수집 종료 시 후보가 모자라 완료 요청을 보내지 않았을 때 호출된다.
          */
         fun onMissionProgress(collected: Int, goal: Int)
+        /** API-03 배치의 측정값이 모두 거부됨 (다시 보내지 않음). */
+        fun onMeasurementsRejected()
     }
 }
 
@@ -113,6 +115,10 @@ class CollectionController(
 
         override fun onMissionProgress(collected: Int, goal: Int) {
             run(JsCallbacks.setNoticeScript(Notices.sensorsCollected(collected, goal)))
+        }
+
+        override fun onMeasurementsRejected() {
+            run(JsCallbacks.setNoticeScript(Notices.MEASUREMENTS_REJECTED))
         }
     }
 

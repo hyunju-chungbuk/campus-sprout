@@ -7,6 +7,7 @@ import com.example.blescanner.data.api.BatchResponse
 import com.example.blescanner.data.api.CampusApi
 import com.example.blescanner.data.api.CollectionApi
 import com.example.blescanner.data.api.MissionSnapshot
+import com.example.blescanner.data.api.RejectedMeasurement
 import com.example.blescanner.data.api.SensorInfo
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -24,6 +25,7 @@ class ServerCollectionBackendTest {
     private var now = 1_764_000_000_000L // 2025-11-24T16:00:00Z
     private var nextId = 0
     private val campus = FakeCampus(http.calls)
+    private val logs = mutableListOf<String>()
     private val five = listOf("sensor 01", "sensor 02", "sensor 03", "sensor 04", "sensor 05")
     private val backend = ServerCollectionBackend(
         api = http,
@@ -32,7 +34,8 @@ class ServerCollectionBackendTest {
         worker = worker,
         main = { it.run() },
         clock = { now },
-        newBatchId = { "b${++nextId}" }
+        newBatchId = { "b${++nextId}" },
+        log = { logs += it }
     )
 
     @Test fun startOpensSessionAndStoresId() {
@@ -264,6 +267,84 @@ class ServerCollectionBackendTest {
         assertEquals(1, listener.errors)
     }
 
+    @Test fun sensorTimestampWithinSixtySecondsIsMeasuredAtOtherwisePhoneTime() {
+        backend.start(listener) // 세션 시작 = now
+        now += 30_000
+        backend.record(SensorReading("sensor 18", 25.1, 710, now / 1000 - 5, rssi = -65)) // 5초 느림
+        backend.record(SensorReading("sensor 07", 23.0, 812, now / 1000 + 600)) // 10분 빠름
+        worker.tick()
+        val rows = JSONObject(http.batches.single().second).getJSONArray("measurements")
+        assertEquals("2025-11-24T16:00:25.000Z", rows.getJSONObject(0).getString("measuredAt")) // 센서 시각
+        assertEquals("2025-11-24T16:00:30.000Z", rows.getJSONObject(1).getString("measuredAt")) // 휴대전화 시각
+        val line = logs.single { it.startsWith("measuredAt:") }
+        assertTrue(line, "sensor 18=센서" in line)
+        assertTrue(line, "sensor 07=휴대전화(센서 차이 600초)" in line)
+    }
+
+    @Test fun sameSensorTimestampIsNotSentTwice() {
+        backend.start(listener)
+        val timestamp = now / 1000 + 1
+        backend.record(SensorReading("sensor 18", 25.1, 710, timestamp))
+        worker.tick()
+        now += 10_000
+        backend.record(SensorReading("sensor 18", 25.1, 710, timestamp)) // 센서가 같은 광고를 다시 보냄
+        worker.tick()
+        assertEquals(1, http.batches.size) // 다시 보내면 서버가 duplicate_observation 으로 거부한다
+        backend.record(SensorReading("sensor 18", 25.3, 712, timestamp + 10))
+        worker.tick()
+        assertEquals(2, http.batches.size)
+    }
+
+    @Test fun partialRejectionsAreLoggedAndCounted() {
+        backend.start(listener)
+        backend.record(reading("sensor 18", 25.1, 710, -65))
+        backend.record(reading("sensor 07", 23.0, 812, null))
+        http.batchResults += ApiResult.Success(
+            BatchResponse(1, 1, 1, false, listOf(RejectedMeasurement(1, "sensor 07", "future_measured_at")))
+        )
+        worker.tick()
+        assertEquals(1, backend.rejectedMeasurementCount)
+        assertTrue(logs.any { "sensorId=sensor 07" in it && "사유=future_measured_at" in it })
+        assertEquals(0, listener.rejectionNotices) // 일부만 거부되면 안내하지 않는다
+        assertEquals(0, listener.errors)
+    }
+
+    @Test fun allRejectedBatchIsNotResentAndNoticeShownOnce() {
+        backend.start(listener)
+        val rejected = listOf(
+            RejectedMeasurement(0, "sensor 18", "before_collection_start"),
+            RejectedMeasurement(1, "sensor 07", "duplicate_observation")
+        )
+        backend.record(reading("sensor 18", 25.1, 710, -65))
+        backend.record(reading("sensor 07", 23.0, 812, null))
+        http.batchResults += ApiResult.HttpError(422, "유효한 측정값이 없습니다.", rejected)
+        worker.tick()
+        worker.tick() // 다시 보내지 않는다
+        assertEquals(1, http.batches.size)
+        assertEquals(2, backend.rejectedMeasurementCount)
+        assertEquals(1, listener.rejectionNotices)
+        assertEquals(0, listener.errors) // 서버 연결 오류가 아니다
+        assertTrue(logs.any { "sensorId=sensor 18" in it && "사유=before_collection_start" in it })
+
+        now += 10_000
+        backend.record(reading("sensor 18", 25.2, 711, -65))
+        http.batchResults += ApiResult.HttpError(404, "등록된 센서를 찾을 수 없습니다.",
+            listOf(RejectedMeasurement(0, "sensor 18", "unregistered_sensor")))
+        worker.tick()
+        assertEquals(1, listener.rejectionNotices) // 이어지는 전체 거부는 한 번만 안내
+        assertEquals(3, backend.rejectedMeasurementCount)
+        assertEquals("cs1", store.getString("collection_session_id")) // 세션은 그대로
+
+        now += 10_000
+        backend.record(reading("sensor 18", 25.3, 712, -65))
+        worker.tick() // 받아들여지면 다시 안내할 수 있다
+        now += 10_000
+        backend.record(reading("sensor 18", 25.4, 713, -65))
+        http.batchResults += ApiResult.HttpError(422, "유효한 측정값이 없습니다.", rejected.take(1))
+        worker.tick()
+        assertEquals(2, listener.rejectionNotices)
+    }
+
     @Test fun newSessionResetsState() {
         backend.start(listener)
         backend.stop()
@@ -358,10 +439,12 @@ class ServerCollectionBackendTest {
         var startFailures = 0
         var completed = 0
         val progress = mutableListOf<Pair<Int, Int>>()
+        var rejectionNotices = 0
         override fun onServerError() { errors++ }
         override fun onServerRecovered() { recovered++ }
         override fun onStartFailed() { startFailures++ }
         override fun onMissionCompleted() { completed++ }
         override fun onMissionProgress(collected: Int, goal: Int) { progress += collected to goal }
+        override fun onMeasurementsRejected() { rejectionNotices++ }
     }
 }

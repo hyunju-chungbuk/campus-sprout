@@ -50,7 +50,7 @@ open class OkHttpCampusApi(
             client.newCall(request).execute().use { response ->
                 val body = response.body()?.string().orEmpty()
                 if (!response.isSuccessful) {
-                    ApiResult.HttpError(response.code(), CampusJson.message(body))
+                    ApiResult.HttpError(response.code(), CampusJson.message(body), CampusJson.errorRejections(body))
                 } else {
                     ApiResult.Success(parse(JSONObject(body).getJSONObject("data")))
                 }
@@ -108,8 +108,30 @@ object CampusJson {
         accepted = data.optInt("accepted", 0),
         rejected = data.optInt("rejected", 0),
         distinctCount = data.getInt("distinctCount"),
-        missionCompleted = data.optString("state") == MissionSnapshot.STATE_COMPLETED
+        missionCompleted = data.optString("state") == MissionSnapshot.STATE_COMPLETED,
+        rejectedMeasurements = parseRejections(data)
     )
+
+    /** data.rejectedMeasurements → 목록. 없으면 빈 목록. */
+    fun parseRejections(data: JSONObject?): List<RejectedMeasurement> {
+        val array = data?.optJSONArray("rejectedMeasurements") ?: return emptyList()
+        return (0 until array.length()).mapNotNull { index ->
+            val item = array.optJSONObject(index) ?: return@mapNotNull null
+            val measurement = item.optJSONObject("measurement")
+            RejectedMeasurement(
+                index = item.optInt("index", -1),
+                sensorId = measurement?.optString("sensorId")?.takeIf { it.isNotEmpty() },
+                reason = item.optString("reason", "")
+            )
+        }
+    }
+
+    /** 오류 응답 {status:"ERROR", message, data:{rejectedMeasurements:[..]}} 의 거부 목록. */
+    fun errorRejections(body: String): List<RejectedMeasurement> = try {
+        parseRejections(JSONObject(body).optJSONObject("data"))
+    } catch (_: JSONException) {
+        emptyList()
+    }
 
     fun message(body: String): String = try {
         JSONObject(body).optString("message", "")

@@ -15,8 +15,18 @@ data class BatchResponse(
     val rejected: Int,
     val distinctCount: Int,
     /** 완료 요청이 승인되어 미션 state 가 "completed" 인지. */
-    val missionCompleted: Boolean
+    val missionCompleted: Boolean,
+    /** 일부만 거부되었을 때 거부된 행. */
+    val rejectedMeasurements: List<RejectedMeasurement> = emptyList()
 )
+
+/**
+ * API-03 data.rejectedMeasurements 의 한 항목.
+ * 서버 형태: {"index": 요청 measurements 의 위치, "reason": 사유, "measurement": 보낸 행 또는 null}.
+ * reason 은 invalid_measurement, unregistered_sensor, disabled_sensor, before_collection_start,
+ * future_measured_at, duplicate_observation 중 하나다 (server/measurement_batches.py).
+ */
+data class RejectedMeasurement(val index: Int, val sensorId: String?, val reason: String)
 
 /** 수집 세션과 측정값 배치 (API-02~04). 동기 호출이므로 백그라운드 스레드에서 쓴다. */
 interface CollectionApi {
@@ -30,8 +40,8 @@ interface CollectionApi {
     fun closeSession(sessionId: String): ApiResult<Unit>
 }
 
-/** 휴대전화가 측정값을 받은 시각 + 측정값. */
-data class TimedReading(val reading: SensorReading, val receivedAtMillis: Long)
+/** 측정값 + API-03 measuredAt 으로 보낼 시각 ([com.example.blescanner.collection.MeasuredAtPolicy] 가 고름). */
+data class TimedReading(val reading: SensorReading, val measuredAtMillis: Long)
 
 /**
  * API-03 요청 본문. 재전송할 때 서버가 같은 요청으로 인식하도록(NFR-06) 본문은 한 번 만든 문자열을
@@ -41,11 +51,11 @@ object BatchJson {
     /** {"batchId":..,"measurements":[{sensorId, measuredAt, temperatureC, co2Ppm, rssi}],"completion":null} */
     fun measurements(batchId: String, readings: List<TimedReading>): String {
         val array = JSONArray()
-        for ((reading, receivedAt) in readings) {
+        for ((reading, measuredAt) in readings) {
             array.put(
                 JSONObject()
                     .put("sensorId", reading.sensorId)
-                    .put("measuredAt", utcTimestamp(receivedAt))
+                    .put("measuredAt", utcTimestamp(measuredAt))
                     .put("temperatureC", reading.temperatureC)
                     .put("co2Ppm", reading.co2Ppm)
                     .put("rssi", reading.rssi ?: JSONObject.NULL)
@@ -71,7 +81,7 @@ object BatchJson {
             )
             .toString()
 
-    /** 휴대전화 시각을 ISO 8601 UTC 로 ("2026-11-22T05:00:00.123Z"). */
+    /** 시각을 ISO 8601 UTC 로 ("2026-11-22T05:00:00.123Z"). */
     fun utcTimestamp(millis: Long): String =
         SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ROOT)
             .apply { timeZone = TimeZone.getTimeZone("UTC") }

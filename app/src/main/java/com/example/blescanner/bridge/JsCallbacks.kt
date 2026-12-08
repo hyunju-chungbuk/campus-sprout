@@ -37,6 +37,7 @@ object Notices {
     const val SERVER_ERROR = "서버 연결에 실패했어요"
     const val MISSION_COMPLETED = "미션 완료!"
     const val NOT_READY = "준비 중이에요"
+    const val MEASUREMENTS_REJECTED = "일부 측정값이 거부됐어요"
 
     /** 미션 진행 상황. 예: "센서 3/5개 수집됨". */
     fun sensorsCollected(collected: Int, goal: Int): String = "센서 $collected/${goal}개 수집됨"

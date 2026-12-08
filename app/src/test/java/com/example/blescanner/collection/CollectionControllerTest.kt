@@ -160,6 +160,14 @@ class CollectionControllerTest {
         assertTrue(scripts.none { it.endsWith("window.onMissionCompleted();") })
     }
 
+    @Test fun allMeasurementsRejectedShowsNotice() {
+        val c = newController()
+        c.start()
+        backend.listener!!.onMeasurementsRejected()
+        assertEquals("일부 측정값이 거부됐어요", notices().last())
+        assertEquals(CollectionState(CollectionPhase.COLLECTING), c.state) // 오류 상태로 바꾸지 않는다
+    }
+
     @Test fun readingsOnlyWhileCollectingGoToScreenAndBackend() {
         val c = newController()
         val reading = SensorReading("sensor 01", 20.0, 500, 0L, rssi = -60)

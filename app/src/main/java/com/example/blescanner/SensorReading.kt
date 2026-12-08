@@ -6,7 +6,8 @@ package com.example.blescanner
  *
  * @property sensorId 공식 이름 ("sensor 07" 등)
  * @property co2Ppm 연구실 센서는 co2, 오픈소스 센서는 eCO2
- * @property deviceTimestamp 센서가 광고에 넣은 Unix 시각(초). 서버 measuredAt 에는 휴대전화 시각을 쓴다.
+ * @property deviceTimestamp 센서가 광고에 넣은 Unix 시각(초). 휴대전화 시각과 ±60초 안이고 세션 시작 뒤면
+ *   서버 measuredAt 에 쓴다 ([com.example.blescanner.collection.MeasuredAtPolicy]).
  * @property humidity 오픈소스 센서만 있음
  * @property macAddress 보조 정보
  */
