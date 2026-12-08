@@ -29,7 +29,10 @@ interface Scheduler {
 /** 수집 1회의 서버 쪽 처리 (세션, 배치, 완료 요청). feature/ble 의 서버 백엔드가 구현한다. */
 interface CollectionBackend {
     fun start(listener: Listener)
-    /** 남은 배치·완료 요청을 보낸 뒤 세션을 닫는다. 호출한 쪽을 막으면 안 된다. */
+    /**
+     * 남은 배치를 보내고, API-05·API-01 로 고른 5개로 완료 요청(API-03)을 보낸 뒤 세션을 닫는다(API-04).
+     * 호출한 쪽을 막으면 안 된다.
+     */
     fun stop()
 
     interface Listener {
@@ -40,6 +43,11 @@ interface CollectionBackend {
         fun onStartFailed()
         /** 서버가 API-03 완료 요청을 승인함. */
         fun onMissionCompleted()
+        /**
+         * 미션 진행 상황: 서버가 인정한 후보 [collected] 개 / [goal] 개.
+         * 수집 중 후보가 늘었을 때와, 수집 종료 시 후보가 모자라 완료 요청을 보내지 않았을 때 호출된다.
+         */
+        fun onMissionProgress(collected: Int, goal: Int)
     }
 }
 
@@ -97,6 +105,10 @@ class CollectionController(
             run(JsCallbacks.missionCompletedScript())
             run(JsCallbacks.setNoticeScript(Notices.MISSION_COMPLETED))
         }
+
+        override fun onMissionProgress(collected: Int, goal: Int) {
+            run(JsCallbacks.setNoticeScript(Notices.sensorsCollected(collected, goal)))
+        }
     }
 
     init {
@@ -132,7 +144,7 @@ class CollectionController(
         backend?.start(backendListener)
     }
 
-    /** 사용자 정지: 로컬 스캔은 바로 끝나고, 백엔드는 백그라운드에서 flush 후 세션을 닫는다. */
+    /** 사용자 정지: 로컬 스캔은 바로 끝나고, 백엔드는 백그라운드에서 flush → 완료 요청 → 세션 종료를 한다. */
     fun stop(error: CollectionError? = null) {
         if (!isCollecting) {
             if (error != null) publish(CollectionState(CollectionPhase.IDLE, error), forceNotice = true)

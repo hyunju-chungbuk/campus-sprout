@@ -21,14 +21,14 @@ sealed interface CompletionPlan {
 }
 
 /**
- * 미션 완료 판단 (FR-14). 서버가 서로 다른 후보 5개를 인정하면 바로 완료 요청을 준비한다.
- * 서버는 인정 후보 전체 중 평균 거리가 최대인 조합만 승인하므로, 후보가 5개보다 많으면
- * 최대 조합을 고르고 정확히 5개면 그 5개를 그대로 쓴다.
+ * 미션 완료 판단 (FR-14, B안). 수집 중 distinctCount 가 5 이상이 되어도 바로 제출하지 않고,
+ * 수집을 끝낼 때 서버가 인정한 후보 전체로 한 번 판단한다. 서버는 인정 후보 전체 중 평균 거리가
+ * 최대인 조합만 승인하므로, 후보가 5개보다 많으면 최대 조합을 고르고 정확히 5개면 그 5개를 그대로 쓴다.
  *
  * 거리는 API-01 의 설치 좌표만 사용한다 (FR-15). 휴대전화 GPS 는 쓰지 않는다.
  * 스레드 안전하지 않으므로 하나의 작업 스레드에서만 호출한다.
  */
-class MissionTracker(private val goal: Int = GOAL) {
+class MissionTracker {
     private var completed = false
     private var submitted: MissionCompletion? = null
 
@@ -40,9 +40,8 @@ class MissionTracker(private val goal: Int = GOAL) {
         submitted = null
     }
 
-    /** API-03 측정값 응답의 distinctCount 로 완료 요청을 준비해야 하는지 판단한다. */
-    fun shouldPrepare(distinctCount: Int): Boolean =
-        !completed && submitted == null && distinctCount >= goal
+    /** 완료되지 않았고 응답을 기다리는 완료 요청도 없어서 새로 준비할 수 있는지. */
+    val canSubmit: Boolean get() = !completed && submitted == null
 
     /** 순수 선택 단계: 후보는 API-05, 좌표는 API-01 에서 온다. */
     fun plan(mission: MissionSnapshot, sensors: List<SensorInfo>): CompletionPlan {
@@ -69,7 +68,7 @@ class MissionTracker(private val goal: Int = GOAL) {
         completed = true
     }
 
-    /** 서버가 완료 요청을 거절함. 더 새로운 데이터로 다시 준비할 수 있게 한다. */
+    /** 서버가 완료 요청을 거절함. 다음 수집 종료 때 새 데이터로 다시 준비할 수 있게 한다. */
     fun markRejected() {
         submitted = null
     }

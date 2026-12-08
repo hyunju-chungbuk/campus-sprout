@@ -25,8 +25,7 @@ class MissionTrackerTest {
 
     @Test fun waitsUntilFiveCandidates() {
         val tracker = MissionTracker()
-        assertFalse(tracker.shouldPrepare(4))
-        assertTrue(tracker.shouldPrepare(5))
+        assertTrue(tracker.canSubmit)
         val plan = tracker.plan(mission("sensor 01", "sensor 02", "sensor 03", "sensor 04"), sensors)
         assertEquals(CompletionPlan.Wait(4), plan)
     }
@@ -63,20 +62,20 @@ class MissionTrackerTest {
         val done = MissionSnapshot("m1", listOf("sensor 01"), 5, 5, "completed")
         assertEquals(CompletionPlan.AlreadyCompleted, tracker.plan(done, sensors))
         assertTrue(tracker.isCompleted)
-        assertFalse(tracker.shouldPrepare(5))
+        assertFalse(tracker.canSubmit)
     }
 
     @Test fun submittedCompletionBlocksSecondUntilRejectedOrReset() {
         val tracker = MissionTracker()
         tracker.markSubmitted(MissionCompletion(listOf("a"), 1.0))
-        assertFalse(tracker.shouldPrepare(6))
+        assertFalse(tracker.canSubmit)
         tracker.markRejected()
-        assertTrue(tracker.shouldPrepare(6))
+        assertTrue(tracker.canSubmit)
         tracker.markSubmitted(MissionCompletion(listOf("a"), 1.0))
         tracker.markCompleted()
-        assertFalse(tracker.shouldPrepare(6))
+        assertFalse(tracker.canSubmit)
         tracker.reset()
-        assertTrue(tracker.shouldPrepare(5))
+        assertTrue(tracker.canSubmit)
     }
 
     @Test fun plannerUsesApi05CandidatesAndApi01Coordinates() {
