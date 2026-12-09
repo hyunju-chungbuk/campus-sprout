@@ -93,6 +93,30 @@ class CollectionControllerTest {
         assertEquals(sensors, c.report.sensors)
     }
 
+    @Test fun diagnosticsAreAggregatedAcrossAdvertisementsAndAvailableAfterStopping() {
+        val c = newController()
+        c.start()
+        val parsed = BleAdvertisementDiagnostic("sensor 1", "sensor 01", mapOf("uuid" to 8), null)
+        val rejected = parsed.copy(serviceData = mapOf("uuid" to 7), failure = "invalid_length")
+        scanner.diagnostic?.invoke(parsed)
+        scanner.diagnostic?.invoke(rejected)
+        scanner.diagnostic?.invoke(rejected)
+        assertEquals(null, c.report.ble)
+        scheduler.advance(1_000)
+
+        val ble = checkNotNull(c.report.ble)
+        assertEquals(3, ble.received)
+        assertEquals(1, ble.parsed)
+        assertEquals(mapOf("invalid_length" to 2), ble.failures)
+        assertEquals(listOf(rejected, parsed), ble.recent)
+        c.stop()
+        val json = JSONObject(JsCallbacks.collectionReportJson(c.report)).getJSONObject("ble")
+        assertEquals(3, json.getInt("received"))
+        assertEquals(7, json.getJSONArray("recent").getJSONObject(0).getJSONObject("serviceData").getInt("uuid"))
+        c.start()
+        assertEquals(null, c.report.ble)
+    }
+
     @Test fun noSensorAfterTimeoutAndClearedOnFirstObservation() {
         val c = newController()
         c.start()
@@ -241,6 +265,8 @@ class CollectionControllerTest {
         override var onScanFailed: (() -> Unit)? = null
         override var isScanning = false
         var failStart = false
+        var diagnostic: ((BleAdvertisementDiagnostic) -> Unit)? = null
+        override fun setDiagnosticListener(listener: ((BleAdvertisementDiagnostic) -> Unit)?) { diagnostic = listener }
         override fun startScan(): Boolean {
             if (failStart) return false
             isScanning = true

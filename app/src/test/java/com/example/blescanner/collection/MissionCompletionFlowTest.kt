@@ -95,7 +95,7 @@ class MissionCompletionFlowTest {
 
     @Test fun lookupFailureAndAlreadyCompletedMission() {
         api.mission = ApiResult.NetworkError(java.io.IOException("offline"))
-        assertEquals(MissionOutcome.LookupFailed, flow.finish())
+        assertTrue(flow.finish() is MissionOutcome.LookupFailed)
 
         api.mission = ApiResult.Success(MissionSnapshot("m1", five, 5, 5, "completed"))
         assertEquals(MissionOutcome.AlreadyCompleted, flow.finish())

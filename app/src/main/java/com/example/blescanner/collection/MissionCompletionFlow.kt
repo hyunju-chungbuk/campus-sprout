@@ -1,5 +1,6 @@
 package com.example.blescanner.collection
 
+import com.example.blescanner.data.api.ApiResult
 import com.example.blescanner.data.api.CampusApi
 
 /** API-03 완료 요청의 결과. */
@@ -36,7 +37,7 @@ sealed interface MissionOutcome {
     /** 완료 요청 전송이 미뤄짐. 같은 요청을 [MissionCompletionFlow.retryPending] 으로 다시 보낸다. */
     data object RetryLater : MissionOutcome
     /** API-05/API-01 조회 실패. */
-    data object LookupFailed : MissionOutcome
+    data class LookupFailed(val error: ApiResult<Nothing>) : MissionOutcome
 }
 
 /**
@@ -67,19 +68,23 @@ class MissionCompletionFlow(
     }
 
     /** 수집 종료 시, 남은 측정값 배치를 다 보낸 뒤 한 번 호출한다. */
-    fun finish(): MissionOutcome {
-        if (pending != null) return sendPending()
+    fun finish(onSubmitting: () -> Unit = {}): MissionOutcome {
+        if (pending != null) {
+            onSubmitting()
+            return sendPending()
+        }
         if (tracker.isCompleted) return MissionOutcome.AlreadyCompleted
         if (!tracker.canSubmit) return MissionOutcome.Waiting
 
         val outcome = planner.prepare()
-        if (outcome is MissionCompletionPlanner.Outcome.Failed) return MissionOutcome.LookupFailed
+        if (outcome is MissionCompletionPlanner.Outcome.Failed) return MissionOutcome.LookupFailed(outcome.error)
         return when (val plan = (outcome as MissionCompletionPlanner.Outcome.Planned).plan) {
             is CompletionPlan.Wait -> MissionOutcome.NotEnough(plan.eligibleCount, MissionTracker.GOAL)
             CompletionPlan.AlreadyCompleted -> MissionOutcome.AlreadyCompleted
             is CompletionPlan.Submit -> {
                 tracker.markSubmitted(plan.completion)
                 pending = plan.completion
+                onSubmitting()
                 sendPending()
             }
         }

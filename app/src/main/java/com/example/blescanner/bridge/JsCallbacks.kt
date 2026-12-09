@@ -105,11 +105,34 @@ object JsCallbacks {
                 .put("status", it.status.wire)
                 .put("accepted", it.accepted ?: JSONObject.NULL)
                 .put("rejected", it.rejected ?: JSONObject.NULL)
+                .put("detail", it.detail ?: JSONObject.NULL)
+        }
+        val ble = report.ble?.let { diagnostics ->
+            val recent = diagnostics.recent.map {
+                JSONObject()
+                    .put("name", it.name ?: JSONObject.NULL)
+                    .put("sensorId", it.sensorId ?: JSONObject.NULL)
+                    .put("serviceData", JSONObject(it.serviceData))
+                    .put("failure", it.failure ?: JSONObject.NULL)
+            }
+            JSONObject()
+                .put("received", diagnostics.received)
+                .put("parsed", diagnostics.parsed)
+                .put("failures", JSONObject(diagnostics.failures))
+                .put("recent", JSONArray(recent))
+        }
+        val close = report.close?.let {
+            JSONObject()
+                .put("stage", it.stage.wire)
+                .put("error", it.error ?: JSONObject.NULL)
+                .put("retryInSeconds", it.retryInSeconds ?: JSONObject.NULL)
         }
         return JSONObject()
             .put("sensors", sensors ?: JSONObject.NULL)
             .put("sensorLookupFailed", report.sensorLookupFailed)
             .put("batches", JSONArray(batches))
+            .put("ble", ble ?: JSONObject.NULL)
+            .put("close", close ?: JSONObject.NULL)
             .toString()
     }
 

@@ -20,6 +20,7 @@ interface SensorScanner {
     var onReading: ((SensorReading) -> Unit)?
     var onScanFailed: (() -> Unit)?
     val isScanning: Boolean
+    fun setDiagnosticListener(listener: ((BleAdvertisementDiagnostic) -> Unit)?) {}
     fun startScan(): Boolean
     fun stopScan()
 }
@@ -67,6 +68,7 @@ interface CollectionBackend {
         fun onMeasurementsRejected()
         fun onRegisteredSensors(sensors: List<SensorInfo>?) {}
         fun onBatchDelivery(delivery: BatchDelivery) {}
+        fun onCloseProgress(progress: CloseProgress?) {}
     }
 }
 
@@ -96,6 +98,12 @@ class CollectionController(
     private var active = false
     private var serverError = false
     private var sensorSeen = false
+    private var advertisements = 0
+    private var parsedAdvertisements = 0
+    private val parseFailures = linkedMapOf<String, Int>()
+    private val recentAdvertisements = linkedSetOf<BleAdvertisementDiagnostic>()
+    private var blePublishQueued = false
+    private val blePublish = Runnable { publishBleDiagnostics() }
 
     private val visitTick = object : Runnable {
         override fun run() {
@@ -144,6 +152,10 @@ class CollectionController(
             publishReport(report.copy(sensors = sensors?.toList() ?: report.sensors, sensorLookupFailed = sensors == null))
         }
 
+        override fun onCloseProgress(progress: CloseProgress?) {
+            publishReport(report.copy(close = progress))
+        }
+
         override fun onBatchDelivery(delivery: BatchDelivery) {
             val previous = report.batches.filterNot { it.batchId == delivery.batchId }
             publishReport(report.copy(batches = (listOf(delivery) + previous).take(RECENT_BATCH_LIMIT)))
@@ -153,6 +165,7 @@ class CollectionController(
     init {
         scanner.onObservation = ::onObservation
         scanner.onReading = ::onReading
+        scanner.setDiagnosticListener(::onBleAdvertisement)
         scanner.onScanFailed = { if (state.phase == CollectionPhase.COLLECTING) stop(CollectionError.BLUETOOTH_OFF) }
     }
 
@@ -169,6 +182,10 @@ class CollectionController(
         sensorSeen = false
         serverError = false
         lastVisit = null
+        advertisements = 0
+        parsedAdvertisements = 0
+        parseFailures.clear()
+        recentAdvertisements.clear()
         active = true
         // 스캐너가 광고를 전달하기 전에 위치 세션의 시계를 먼저 시작한다.
         visits.start()
@@ -178,7 +195,7 @@ class CollectionController(
             publish(CollectionState(CollectionPhase.IDLE, CollectionError.BLUETOOTH_OFF), forceNotice = true)
             return
         }
-        publishReport(report.copy(batches = emptyList()))
+        publishReport(report.copy(batches = emptyList(), ble = null, close = null))
         publish(CollectionState(CollectionPhase.COLLECTING))
         scheduler.cancel(visitTick)
         scheduler.postDelayed(VISIT_TICK_MILLIS, visitTick)
@@ -215,6 +232,7 @@ class CollectionController(
     fun shutdown() {
         stop()
         js = null
+        scanner.setDiagnosticListener(null)
     }
 
     /**
@@ -228,6 +246,34 @@ class CollectionController(
             run(JsCallbacks.sensorReadingScript(reading.sensorId, reading.temperatureC, reading.co2Ppm, reading.rssi))
         }
         backend?.record(reading)
+    }
+
+    private fun onBleAdvertisement(advertisement: BleAdvertisementDiagnostic) {
+        if (!active) return
+        advertisements++
+        val failure = advertisement.failure
+        if (failure == null) parsedAdvertisements++
+        else parseFailures[failure] = (parseFailures[failure] ?: 0) + 1
+
+        val name = advertisement.name
+        if (advertisement.sensorId != null || advertisement.serviceData.isNotEmpty() ||
+            name?.startsWith("sensor", ignoreCase = true) == true || name?.startsWith("opensrc", ignoreCase = true) == true
+        ) {
+            recentAdvertisements.remove(advertisement)
+            recentAdvertisements.add(advertisement)
+            if (recentAdvertisements.size > 12) recentAdvertisements.remove(recentAdvertisements.first())
+        }
+        if (!blePublishQueued) {
+            blePublishQueued = true
+            scheduler.postDelayed(1_000L, blePublish)
+        }
+    }
+
+    private fun publishBleDiagnostics() {
+        blePublishQueued = false
+        publishReport(report.copy(ble = BleDiagnostics(
+            advertisements, parsedAdvertisements, parseFailures.toMap(), recentAdvertisements.toList().asReversed()
+        )))
     }
 
     fun onVisitStatus(status: VisitStatus) {
@@ -257,6 +303,8 @@ class CollectionController(
         active = false
         scheduler.cancel(visitTick)
         scheduler.cancel(noSensorCheck)
+        scheduler.cancel(blePublish)
+        publishBleDiagnostics()
         visits.stop()
         scanner.stopScan()
         lastVisit = null

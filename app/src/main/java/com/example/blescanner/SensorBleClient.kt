@@ -14,6 +14,7 @@ import android.os.ParcelUuid
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
+import com.example.blescanner.collection.BleAdvertisementDiagnostic
 import com.example.blescanner.collection.SensorScanner
 import com.example.blescanner.data.api.PUBLIC_UPLOAD_INTERVAL_MILLIS
 import com.example.blescanner.data.api.PublicSensorUploader
@@ -42,6 +43,11 @@ class SensorBleClient(private val context: Context) : SensorScanner {
     override var onObservation: ((SensorObservation) -> Unit)? = null
     override var onReading: ((SensorReading) -> Unit)? = null
     override var onScanFailed: (() -> Unit)? = null
+    private var diagnosticListener: ((BleAdvertisementDiagnostic) -> Unit)? = null
+
+    override fun setDiagnosticListener(listener: ((BleAdvertisementDiagnostic) -> Unit)?) {
+        diagnosticListener = listener
+    }
 
     private val httpClient = HttpApiClient()
     private val publicSensorUploader = PublicSensorUploader(
@@ -101,17 +107,22 @@ class SensorBleClient(private val context: Context) : SensorScanner {
                 val scanResult = result ?: return
                 val device = scanResult.device ?: return
 
-                val scanRecord = scanResult.scanRecord ?: return
+                val scanRecord = scanResult.scanRecord
+                if (scanRecord == null) {
+                    diagnosticListener?.invoke(BleAdvertisementDiagnostic(null, null, emptyMap(), "no_scan_record"))
+                    return
+                }
                 val visitPayload = scanRecord.getServiceData(visitServiceUuid)
                 val payload = extractSensorPayload(scanResult)
-                if (visitPayload == null && payload == null) return
 
                 val macAddress = device.address ?: "00:00:00:00:00:00"
-                val deviceName = try {
-                    device.name
-                } catch (_: SecurityException) {
-                    null
-                }
+                val deviceName = if (visitPayload != null || payload != null) {
+                    try {
+                        device.name
+                    } catch (_: SecurityException) {
+                        null
+                    }
+                } else null
 
                 val localName = scanRecord.deviceName ?: deviceName
                 val knownMac = macAddress.takeUnless { it == "00:00:00:00:00:00" }
@@ -122,11 +133,26 @@ class SensorBleClient(private val context: Context) : SensorScanner {
                 }
 
                 // 공용 포맷(0x181A): Local name 과 길이를 확인하고 정규화한 유효 측정값만 전달한다.
-                SensorDataParser.parseAdvertisement(localName, visitPayload, scanResult.rssi, knownMac)
-                    ?.let { reading ->
-                        onReading?.invoke(reading)
-                        if (deviceName != "Opensrc_team7") publicSensorUploader.send(reading, androidId)
+                val reading = SensorDataParser.parseAdvertisement(localName, visitPayload, scanResult.rssi, knownMac)
+                diagnosticListener?.let { report ->
+                    val sensorId = VisitSensorProtocol.officialName(localName)
+                    val failure = when {
+                        reading != null -> null
+                        deviceName == "Opensrc_team7" || localName == "Opensrc_team7" -> "legacy_post_only"
+                        localName.isNullOrBlank() -> "missing_name"
+                        sensorId == null -> "unknown_name"
+                        visitPayload == null -> "missing_181a"
+                        officialName == null -> "invalid_length"
+                        else -> "invalid_payload"
                     }
+                    val lengths = scanRecord.serviceData.orEmpty().entries.take(6)
+                        .associate { (uuid, bytes) -> uuid.toString() to bytes.size }
+                    report(BleAdvertisementDiagnostic(localName?.take(64), sensorId, lengths, failure))
+                }
+                reading?.let {
+                    onReading?.invoke(reading)
+                    if (deviceName != "Opensrc_team7") publicSensorUploader.send(reading, androidId)
+                }
 
                 // 아래는 기존 공용 서버 업로드 경로 (Opensrc_team7, MAC 별 2초 제한). 그대로 유지한다.
 

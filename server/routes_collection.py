@@ -105,25 +105,39 @@ def create_collection_blueprint(connect_db):
             return {"status": "ERROR", "message": "X-Client-Id 헤더가 필요합니다.", "data": None}, 400
 
         try:
-            installations = _fetch_installations()
+            try:
+                installations = _fetch_installations()
+            except (OSError, HTTPException, ValueError):
+                current_app.logger.warning("Public sensor map lookup failed", exc_info=True)
+                installations = None
             with closing(connect_db(current_app.config["DATABASE_PATH"], existing_only=True)) as db, db:
-                db.execute("BEGIN IMMEDIATE")
-                db.executemany(
-                    """INSERT INTO sensors (sensor_id, lat, lon, map_observed_at, enabled)
-                       VALUES (?, ?, ?, ?, 1)
-                       ON CONFLICT(sensor_id) DO UPDATE SET
-                           lat = excluded.lat, lon = excluded.lon, map_observed_at = excluded.map_observed_at
-                       WHERE sensors.map_observed_at IS NULL
-                          OR excluded.map_observed_at > sensors.map_observed_at""",
-                    installations,
-                )
+                db.execute("BEGIN" if installations is None else "BEGIN IMMEDIATE")
                 current = find_current_mission(db, client_id)
-                mission_id = None
-                if current is not None and current[1] == "collecting":
-                    mission_id = current[0]
-                    pin_mission_coordinates(db, mission_id)
-                rows = read_sensor_catalog(db, mission_id)
-        except (OSError, HTTPException, ValueError, sqlite3.Error):
+                mission_id = current[0] if current is not None and current[1] == "collecting" else None
+                if installations is None:
+                    rows = db.execute(
+                        """SELECT sensors.sensor_id, pin.lat, pin.lon, sensors.enabled
+                           FROM sensors LEFT JOIN mission_sensor_coordinates AS pin
+                             ON pin.sensor_id = sensors.sensor_id AND pin.mission_id = ?
+                             AND pin.lat BETWEEN -90 AND 90 AND pin.lon BETWEEN -180 AND 180
+                           ORDER BY sensors.sensor_id""", (mission_id,),
+                    ).fetchall()
+                    if not any(lat is not None and lon is not None and enabled for _, lat, lon, enabled in rows):
+                        return {"status": "ERROR", "message": "센서 목록을 조회하지 못했습니다.", "data": None}, 503
+                else:
+                    db.executemany(
+                        """INSERT INTO sensors (sensor_id, lat, lon, map_observed_at, enabled)
+                           VALUES (?, ?, ?, ?, 1)
+                           ON CONFLICT(sensor_id) DO UPDATE SET
+                               lat = excluded.lat, lon = excluded.lon, map_observed_at = excluded.map_observed_at
+                           WHERE sensors.map_observed_at IS NULL
+                              OR excluded.map_observed_at > sensors.map_observed_at""",
+                        installations,
+                    )
+                    if mission_id is not None:
+                        pin_mission_coordinates(db, mission_id)
+                    rows = read_sensor_catalog(db, mission_id)
+        except sqlite3.Error:
             current_app.logger.exception("Sensor list lookup failed")
             return {"status": "ERROR", "message": "센서 목록을 조회하지 못했습니다.", "data": None}, 503
 
