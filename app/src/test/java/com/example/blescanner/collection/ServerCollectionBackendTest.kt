@@ -121,6 +121,8 @@ class ServerCollectionBackendTest {
         backend.record(reading("sensor 07", 23.0, 812, null)) // 재전송 중 들어온 값은 다음 배치로
         worker.tick()
         worker.tick()
+        assertEquals(2, http.batches.size) // 두 번째 실패 후에는 20초 간격
+        worker.tick()
         worker.tick()
 
         assertEquals(4, http.batches.size)
@@ -129,7 +131,9 @@ class ServerCollectionBackendTest {
             BatchDelivery("b1", BatchDeliveryStatus.RETRY),
             BatchDelivery("b1", BatchDeliveryStatus.SENT, 1, 0),
             BatchDelivery("b2", BatchDeliveryStatus.SENT, 1, 0)
-        ), listener.deliveries)
+        ), listener.deliveries.map { it.copy(detail = null) })
+        assertTrue(listener.deliveries[0].detail.orEmpty().contains("IOException"))
+        assertTrue(listener.deliveries[1].detail.orEmpty().contains("503"))
         val (first, second, third) = http.batches
         assertEquals(first, second)
         assertEquals(first, third) // 세 번 모두 같은 batchId·같은 본문 → 서버가 한 번만 저장
@@ -147,7 +151,8 @@ class ServerCollectionBackendTest {
         http.batchResults += ApiResult.HttpError(422, "유효한 측정값이 없습니다.")
         worker.tick()
         assertEquals(1, listener.errors)
-        assertEquals(BatchDelivery("b1", BatchDeliveryStatus.FAILED), listener.deliveries.single())
+        assertEquals(BatchDelivery("b1", BatchDeliveryStatus.FAILED, detail = "HTTP 422 유효한 측정값이 없습니다."),
+            listener.deliveries.single())
         worker.tick() // 버린 배치는 다시 보내지 않는다
         assertEquals(1, http.batches.size)
 
@@ -284,6 +289,11 @@ class ServerCollectionBackendTest {
         backend.start(listener)
         http.batchResults += ApiResult.NetworkError(IOException("offline"))
         backend.stop()
+        assertEquals(CloseStage.REWARD, listener.closeProgress.last()?.stage)
+        assertEquals(listOf("start", "API-05", "batch:cs1"), http.calls)
+        worker.advance(4_999)
+        assertEquals(1, http.batches.size)
+        worker.advance(1)
         assertEquals(listOf("start", "API-05", "batch:cs1", "batch:cs1", "close:cs1"), http.calls)
         assertEquals(http.batches[0], http.batches[1])
         assertEquals(1, listener.completed)
@@ -311,20 +321,69 @@ class ServerCollectionBackendTest {
         assertEquals(listOf("start", "API-05", "batch:cs1", "close:cs1", "close:cs1"), http.calls)
     }
 
-    @Test fun pendingFinalBatchIsNotDiscardedBeforeRetry() {
+    @Test fun pendingFinalBatchSurvivesDisconnectAndRetriesWithTheSameSessionAndBody() {
         backend.start(listener)
         backend.record(reading("sensor 01", 20.0, 500, -60))
-        repeat(ServerCollectionBackend.FLUSH_ATTEMPTS) {
-            http.batchResults += ApiResult.NetworkError(IOException("offline"))
-        }
+        repeat(2) { http.batchResults += ApiResult.NetworkError(IOException("offline")) }
 
         backend.stop()
         assertEquals(SessionCloseState.RETRY, backend.sessionCloseState)
+        assertEquals(CloseStage.MEASUREMENTS, listener.closeProgress.last()?.stage)
+        assertEquals(5L, listener.closeProgress.last()?.retryInSeconds)
+        worker.advance(5_000)
+        assertEquals(2, http.batches.size)
+        assertEquals(10L, listener.closeProgress.last()?.retryInSeconds)
+        worker.advance(9_999)
         assertFalse("close:cs1" in http.calls)
-        backend.retryClose(listener)
+        worker.advance(1)
         assertEquals(SessionCloseState.CLOSED, backend.sessionCloseState)
+        assertEquals(3, http.batches.size)
         assertEquals(1, http.batches.distinct().size)
         assertEquals("close:cs1", http.calls.last())
+    }
+
+    @Test fun missionLookupFailureBlocksCloseUntilTheAutomaticRetry() {
+        campus.missionError = ApiResult.NetworkError(IOException("offline"))
+        backend.start(listener)
+        backend.stop()
+        assertEquals(CloseStage.MISSION_LOOKUP, listener.closeProgress.last()?.stage)
+        assertEquals(listOf("start", "API-05"), http.calls)
+
+        campus.missionError = null
+        worker.advance(5_000)
+        assertEquals(listOf("start", "API-05", "API-05", "close:cs1"), http.calls)
+        assertEquals(SessionCloseState.CLOSED, backend.sessionCloseState)
+    }
+
+    @Test fun closeRetriesAreBoundedAndANewNetworkRearmsThem() {
+        backend.start(listener)
+        repeat(6) { http.closeResults += ApiResult.NetworkError(IOException("offline")) }
+        backend.stop()
+        worker.advance(135_000)
+        assertEquals(6, http.calls.count { it == "close:cs1" })
+        assertEquals(1, campus.missionCalls)
+        assertEquals(CloseStage.SESSION_CLOSE, listener.closeProgress.last()?.stage)
+        assertEquals(null, listener.closeProgress.last()?.retryInSeconds)
+        worker.advance(60_000)
+        assertEquals(6, http.calls.count { it == "close:cs1" })
+
+        backend.onNetworkAvailable()
+        backend.onNetworkAvailable()
+        worker.advance(5_000)
+        assertEquals(7, http.calls.count { it == "close:cs1" })
+        assertEquals(1, campus.missionCalls)
+        assertEquals(SessionCloseState.CLOSED, backend.sessionCloseState)
+    }
+
+    @Test fun finalMeasurementErrorIsVisibleEvenWhenTheSessionCloses() {
+        backend.start(listener)
+        backend.record(reading("sensor 18", 25.1, 710, -65))
+        http.batchResults += ApiResult.HttpError(422, "유효한 측정값이 없습니다.")
+        backend.stop()
+
+        assertEquals(SessionCloseState.CLOSED, backend.sessionCloseState)
+        assertEquals(CloseProgress(CloseStage.MEASUREMENTS, "HTTP 422 유효한 측정값이 없습니다."),
+            listener.closeProgress.last())
     }
 
     @Test fun pendingSessionFromPreviousProcessCanBeClosed() {
@@ -382,7 +441,8 @@ class ServerCollectionBackendTest {
         )
         worker.tick()
         assertEquals(1, backend.rejectedMeasurementCount)
-        assertEquals(BatchDelivery("b1", BatchDeliveryStatus.SENT, 1, 1), listener.deliveries.single())
+        assertEquals(BatchDelivery("b1", BatchDeliveryStatus.SENT, 1, 1, "future_measured_at (1)"),
+            listener.deliveries.single())
         assertTrue(logs.any { "sensorId=sensor 07" in it && "사유=future_measured_at" in it })
         assertEquals(0, listener.rejectionNotices) // 일부만 거부되면 안내하지 않는다
         assertEquals(0, listener.errors)
@@ -401,7 +461,8 @@ class ServerCollectionBackendTest {
         worker.tick() // 다시 보내지 않는다
         assertEquals(1, http.batches.size)
         assertEquals(2, backend.rejectedMeasurementCount)
-        assertEquals(BatchDelivery("b1", BatchDeliveryStatus.REJECTED, 0, 2), listener.deliveries.single())
+        assertEquals(BatchDelivery("b1", BatchDeliveryStatus.REJECTED, 0, 2,
+            "before_collection_start (1), duplicate_observation (1)"), listener.deliveries.single())
         assertEquals(1, listener.rejectionNotices)
         assertEquals(0, listener.errors) // 서버 연결 오류가 아니다
         assertTrue(logs.any { "sensorId=sensor 18" in it && "사유=before_collection_start" in it })
@@ -488,6 +549,7 @@ class ServerCollectionBackendTest {
             SensorInfo("sensor 10", 36.6281, 127.4561, true) // sensor 01 바로 옆
         )
         var sensorError: ApiResult.NetworkError? = null
+        var missionError: ApiResult.NetworkError? = null
 
         override fun fetchSensors(): ApiResult<List<SensorInfo>> {
             sensorCalls++
@@ -496,13 +558,32 @@ class ServerCollectionBackendTest {
         override fun fetchCurrentMission(): ApiResult<MissionSnapshot> {
             missionCalls++
             calls += "API-05"
-            return ApiResult.Success(MissionSnapshot("m1", candidates, candidates.size, 5, "collecting"))
+            return missionError ?: ApiResult.Success(MissionSnapshot("m1", candidates, candidates.size, 5, "collecting"))
         }
     }
 
     /** 작업을 바로 실행하고, 반복 작업은 tick() 으로 직접 돌린다. */
     private class ManualWorker : BackendWorker {
         private var repeating: Runnable? = null
+        private val delayed = mutableListOf<Pair<Long, Runnable>>()
+        private var elapsed = 0L
+
+        override fun after(delayMillis: Long, task: Runnable): () -> Unit {
+            val item = elapsed + delayMillis to task
+            delayed += item
+            return { delayed.remove(item) }
+        }
+
+        fun advance(millis: Long) {
+            val until = elapsed + millis
+            while (true) {
+                val next = delayed.filter { it.first <= until }.minByOrNull { it.first } ?: break
+                elapsed = next.first
+                delayed.remove(next)
+                next.second.run()
+            }
+            elapsed = until
+        }
         var period = 0L
         var cancelled = false
         override fun execute(task: Runnable) = task.run()
@@ -531,6 +612,7 @@ class ServerCollectionBackendTest {
         var rejectionNotices = 0
         val catalogs = mutableListOf<List<SensorInfo>?>()
         val deliveries = mutableListOf<BatchDelivery>()
+        val closeProgress = mutableListOf<CloseProgress?>()
         override fun onServerError() { errors++ }
         override fun onServerRecovered() { recovered++ }
         override fun onStartFailed() { startFailures++ }
@@ -540,5 +622,6 @@ class ServerCollectionBackendTest {
         override fun onMeasurementsRejected() { rejectionNotices++ }
         override fun onRegisteredSensors(sensors: List<SensorInfo>?) { catalogs.add(sensors) }
         override fun onBatchDelivery(delivery: BatchDelivery) { deliveries += delivery }
+        override fun onCloseProgress(progress: CloseProgress?) { closeProgress += progress }
     }
 }

@@ -13,10 +13,12 @@ import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** 백엔드 작업을 순서대로 실행하는 단일 작업 스레드. */
 interface BackendWorker {
     fun execute(task: Runnable)
+    fun after(delayMillis: Long, task: Runnable): () -> Unit
     /** [periodMillis] 마다 반복한다. 반환값을 호출하면 반복을 멈춘다. */
     fun repeat(periodMillis: Long, task: Runnable): () -> Unit
 }
@@ -28,6 +30,11 @@ class ExecutorBackendWorker(
 ) : BackendWorker {
     override fun execute(task: Runnable) {
         executor.execute(safe(task))
+    }
+
+    override fun after(delayMillis: Long, task: Runnable): () -> Unit {
+        val future = executor.schedule(safe(task), delayMillis, TimeUnit.MILLISECONDS)
+        return { future.cancel(false) }
     }
 
     override fun repeat(periodMillis: Long, task: Runnable): () -> Unit {
@@ -82,6 +89,7 @@ class ServerCollectionBackend(
     /** 휴대전화가 측정값을 받은 시각 + 측정값. measuredAt 은 배치를 만들 때 고른다. */
     private data class Received(val reading: SensorReading, val receivedAtMillis: Long)
     private class PendingCompletion(val completion: MissionCompletion, val batchId: String, val body: String)
+    private data class CloseFailure(val stage: CloseStage, val detail: String, val retryable: Boolean = true)
 
     private val flow = MissionCompletionFlow(campusApi, this)
 
@@ -89,11 +97,12 @@ class ServerCollectionBackend(
     /** 센서별 마지막 측정값. 다음 배치에 들어간다. */
     private val latest = LinkedHashMap<String, Received>()
     @Volatile private var accepting = false
-    @Volatile private var closingSession = false
+    private val closingSession = AtomicBoolean()
+    @Volatile private var automaticRetriesEnabled = true
 
     override val sessionCloseState: SessionCloseState
         get() = when {
-            closingSession -> SessionCloseState.CLOSING
+            closingSession.get() -> SessionCloseState.CLOSING
             storedSessionId() != null -> SessionCloseState.RETRY
             else -> SessionCloseState.CLOSED
         }
@@ -106,6 +115,16 @@ class ServerCollectionBackend(
     private var pendingBatch: PendingBatch? = null
     private var pendingCompletion: PendingCompletion? = null
     private var serverError = false
+    private var batchFailures = 0
+    private var batchRetryTicks = 0
+    private var batchError: String? = null
+    private var completionError: String? = null
+    private var missionFinalized = false
+    private var closeWarning: CloseProgress? = null
+    private var latestDelivery: BatchDelivery? = null
+    private var closeFailure: CloseFailure? = null
+    private var closeRetryCount = 0
+    private var cancelCloseRetry: (() -> Unit)? = null
     /** API-01 로 받은 사용 가능한 센서 ID. 조회에 실패하면 null (거르지 않음). */
     private var registeredSensors: Set<String>? = null
     /** 마지막으로 알린 distinctCount. 늘었을 때만 다시 알린다. */
@@ -132,6 +151,14 @@ class ServerCollectionBackend(
             pendingBatch = null
             pendingCompletion = null
             serverError = false
+            batchFailures = 0
+            batchRetryTicks = 0
+            batchError = null
+            completionError = null
+            missionFinalized = false
+            closeWarning = null
+            closeFailure = null
+            closeRetryCount = 0
             registeredSensors = null
             reportedDistinctCount = 0
             sessionStartMillis = null
@@ -153,14 +180,62 @@ class ServerCollectionBackend(
     override fun retryClose(listener: CollectionBackend.Listener) = scheduleClose(listener)
 
     private fun scheduleClose(retryListener: CollectionBackend.Listener? = null) {
-        if (closingSession) return
-        closingSession = true
+        if (!closingSession.compareAndSet(false, true)) return
         accepting = false
         stopRepeat?.invoke()
         stopRepeat = null
         worker.execute {
-            if (retryListener != null) listener = retryListener
-            flushAndClose()
+            if (retryListener != null) {
+                listener = retryListener
+                closeRetryCount = 0
+            }
+            attemptClose()
+        }
+    }
+
+    /** Manually retrying remains available after automatic attempts are exhausted. */
+    fun onNetworkAvailable() {
+        worker.execute {
+            val failure = closeFailure
+            if (!closingSession.get() && cancelCloseRetry == null && failure?.retryable == true) {
+                closeRetryCount = 0
+                reportClose(CloseProgress(failure.stage, failure.detail, queueCloseRetry()))
+            }
+        }
+    }
+
+    fun disableAutomaticRetries() {
+        automaticRetriesEnabled = false
+        worker.execute {
+            cancelCloseRetry?.invoke()
+            cancelCloseRetry = null
+        }
+    }
+
+    private fun queueCloseRetry(): Long? {
+        if (!automaticRetriesEnabled || closeRetryCount >= CLOSE_RETRY_DELAYS.size) return null
+        val delay = CLOSE_RETRY_DELAYS[closeRetryCount++]
+        cancelCloseRetry = worker.after(delay * 1_000L) {
+            cancelCloseRetry = null
+            if (automaticRetriesEnabled && closingSession.compareAndSet(false, true)) attemptClose()
+        }
+        return delay
+    }
+
+    private fun attemptClose() {
+        cancelCloseRetry?.invoke()
+        cancelCloseRetry = null
+        val target = listener
+        try {
+            val failure = flushAndClose()
+            closeFailure = failure
+            if (failure != null) {
+                val delay = if (failure.retryable) queueCloseRetry() else null
+                reportClose(CloseProgress(failure.stage, failure.detail, delay))
+            }
+        } finally {
+            closingSession.set(false)
+            main { target?.onSessionCloseFinished() }
         }
     }
 
@@ -176,6 +251,10 @@ class ServerCollectionBackend(
     internal fun tick() {
         if (sessionId == null) {
             openSession()
+            return
+        }
+        if (batchRetryTicks > 0) {
+            batchRetryTicks--
             return
         }
         sendMeasurements()
@@ -236,6 +315,7 @@ class ServerCollectionBackend(
 
     /** API-03 측정값 배치 1개를 보낸다 (재전송 대기 중인 배치가 있으면 그것부터). */
     internal fun sendMeasurements() {
+        latestDelivery = null
         val session = sessionId ?: return
         val batch = pendingBatch ?: takeSnapshot()?.let { readings ->
             val id = newBatchId()
@@ -243,29 +323,39 @@ class ServerCollectionBackend(
         }
         if (batch == null) return
         pendingBatch = batch
-        when (val result = api.sendBatch(session, batch.body)) {
+        val result = api.sendBatch(session, batch.body)
+        if (result !is ApiResult.NetworkError && (result !is ApiResult.HttpError || result.code < 500)) {
+            batchFailures = 0
+            batchRetryTicks = 0
+            batchError = null
+        }
+        when (result) {
             is ApiResult.Success -> {
                 pendingBatch = null
                 log("API-03 ${batch.batchId} 전송 성공 (accepted=${result.data.accepted}, " +
                     "rejected=${result.data.rejected}, distinctCount=${result.data.distinctCount})")
-                reportDelivery(BatchDelivery(batch.batchId, BatchDeliveryStatus.SENT, result.data.accepted, result.data.rejected))
+                reportDelivery(BatchDelivery(
+                    batch.batchId, BatchDeliveryStatus.SENT, result.data.accepted, result.data.rejected,
+                    rejectionDetails(result.data.rejectedMeasurements)
+                ))
                 logRejections(batch.batchId, result.data.rejectedMeasurements)
                 if (result.data.accepted > 0) rejectionNoticeShown = false
                 reportRecovered()
                 reportProgress(result.data.distinctCount)
             }
             is ApiResult.NetworkError -> {
-                reportDelivery(BatchDelivery(batch.batchId, BatchDeliveryStatus.RETRY))
-                reportError("API-03 ${batch.batchId} 네트워크 오류, 재전송 예정: ${result.cause}")
+                deferBatch(batch, result)
             }
             is ApiResult.HttpError -> if (result.code >= 500) {
-                reportDelivery(BatchDelivery(batch.batchId, BatchDeliveryStatus.RETRY))
-                reportError("API-03 ${batch.batchId} ${result.code}, 재전송 예정")
+                deferBatch(batch, result)
             } else if (result.rejectedMeasurements.isNotEmpty()) {
                 // 서버는 정상: 보낸 측정값이 모두 거부됨. 같은 내용을 다시 보내도 또 거부되므로 버린다.
                 pendingBatch = null
                 log("API-03 ${batch.batchId} ${result.code} ${result.message}: 측정값 전체 거부, 배치 폐기")
-                reportDelivery(BatchDelivery(batch.batchId, BatchDeliveryStatus.REJECTED, 0, result.rejectedMeasurements.size))
+                reportDelivery(BatchDelivery(
+                    batch.batchId, BatchDeliveryStatus.REJECTED, 0, result.rejectedMeasurements.size,
+                    rejectionDetails(result.rejectedMeasurements) ?: describeError(result)
+                ))
                 logRejections(batch.batchId, result.rejectedMeasurements)
                 reportRecovered()
                 notifyAllRejected()
@@ -275,7 +365,7 @@ class ServerCollectionBackend(
                     // 서버에서 세션이 없어지거나 닫힘: 다음 주기에 새로 만든다.
                     sessionId = null
                 }
-                reportDelivery(BatchDelivery(batch.batchId, BatchDeliveryStatus.FAILED))
+                reportDelivery(BatchDelivery(batch.batchId, BatchDeliveryStatus.FAILED, detail = describeError(result)))
                 reportError("API-03 ${batch.batchId} ${result.code} ${result.message}, 배치 폐기")
             }
         }
@@ -293,18 +383,49 @@ class ServerCollectionBackend(
                 log("API-03 완료 요청 ${pending.batchId} 승인 (D=${completion.averageDistanceMeters})")
                 CompletionResult.ACCEPTED
             }
-            is ApiResult.NetworkError -> CompletionResult.RETRY_LATER
+            is ApiResult.NetworkError -> {
+                completionError = describeError(result)
+                CompletionResult.RETRY_LATER
+            }
             is ApiResult.HttpError -> if (result.code >= 500) {
+                completionError = describeError(result)
                 CompletionResult.RETRY_LATER
             } else {
                 pendingCompletion = null
+                completionError = describeError(result)
                 log("API-03 완료 요청 ${pending.batchId} 거절: ${result.code} ${result.message}")
                 CompletionResult.REJECTED
             }
         }
     }
 
+    private fun deferBatch(batch: PendingBatch, error: ApiResult<Nothing>) {
+        batchFailures = (batchFailures + 1).coerceAtMost(4)
+        // The regular worker ticks at 10 seconds: retry after 10, 20, 40, then 60 seconds.
+        batchRetryTicks = (1 shl (batchFailures - 1)).coerceAtMost(6) - 1
+        batchError = describeError(error)
+        reportDelivery(BatchDelivery(batch.batchId, BatchDeliveryStatus.RETRY, detail = batchError))
+        reportError("API-03 ${batch.batchId} 재전송 예정: $batchError")
+    }
+
+    private fun describeError(error: ApiResult<Nothing>): String = when (error) {
+        is ApiResult.NetworkError -> "연결 또는 응답 오류 (${error.cause.javaClass.simpleName})"
+        is ApiResult.HttpError -> "HTTP ${error.code} ${error.message.take(150)}".trimEnd()
+        is ApiResult.Success -> error("An error result is required")
+    }
+
+    private fun rejectionDetails(rejections: List<RejectedMeasurement>): String? =
+        rejections.groupingBy { it.reason }.eachCount().entries
+            .joinToString(", ") { (reason, count) -> "$reason ($count)" }
+            .takeIf { it.isNotEmpty() }
+
+    private fun reportClose(progress: CloseProgress?) {
+        val target = listener
+        main { target?.onCloseProgress(progress) }
+    }
+
     private fun reportDelivery(delivery: BatchDelivery) {
+        latestDelivery = delivery
         val target = listener
         main { target?.onBatchDelivery(delivery) }
     }
@@ -333,15 +454,9 @@ class ServerCollectionBackend(
         main { target?.onMissionProgress(distinctCount, MissionTracker.GOAL) }
     }
 
-    /** 수집 종료 시 완료 판단: 미뤄지면 같은 요청을 [FLUSH_ATTEMPTS] 번까지 다시 보낸다. */
-    private fun finishMission(): Boolean {
-        var outcome = flow.finish()
-        var attempt = 1
-        while (outcome == MissionOutcome.RetryLater && attempt < FLUSH_ATTEMPTS && sessionId != null) {
-            outcome = flow.retryPending()
-            attempt++
-        }
-        when (outcome) {
+    private fun finishMission(): CloseFailure? {
+        reportClose(CloseProgress(CloseStage.MISSION_LOOKUP))
+        when (val outcome = flow.finish { reportClose(CloseProgress(CloseStage.REWARD)) }) {
             MissionOutcome.Completed -> {
                 val target = listener
                 main { target?.onMissionCompleted() }
@@ -351,57 +466,84 @@ class ServerCollectionBackend(
                 val target = listener
                 main { target?.onMissionProgress(outcome.collected, outcome.goal) }
             }
-            MissionOutcome.Rejected -> reportError("미션 완료 요청이 거절됨")
-            MissionOutcome.RetryLater -> reportError("미션 완료 요청을 보내지 못함")
-            MissionOutcome.LookupFailed -> reportError("API-05/API-01 조회 실패: 완료 요청을 보내지 못함")
+            MissionOutcome.Rejected -> {
+                val detail = completionError ?: "서버가 완료 요청을 거절했습니다."
+                closeWarning = CloseProgress(CloseStage.REWARD, detail)
+                reportError("미션 완료 요청 거절: $detail")
+            }
+            MissionOutcome.RetryLater -> return CloseFailure(CloseStage.REWARD, completionError ?: "완료 요청 실패")
+            is MissionOutcome.LookupFailed -> return CloseFailure(
+                CloseStage.MISSION_LOOKUP,
+                describeError(outcome.error),
+                outcome.error !is ApiResult.HttpError || outcome.error.code >= 500
+            )
             MissionOutcome.Waiting, MissionOutcome.AlreadyCompleted -> Unit
         }
-        return outcome != MissionOutcome.RetryLater && outcome != MissionOutcome.LookupFailed
+        return null
     }
 
-    /** 수집 종료: 남은 배치 flush → 완료 판단·요청 → API-04. */
-    private fun flushAndClose() {
-        val target = listener
-        try {
-            val session = sessionId ?: storedSessionId()
-            if (sessionId != null) {
-                for (attempt in 1..FLUSH_ATTEMPTS) {
-                    if (pendingBatch == null && !hasReadings()) break
+    /** 정상 처리된 단계는 반복하지 않고, 재시도 때도 같은 세션과 배치 본문을 사용한다. */
+    private fun flushAndClose(): CloseFailure? {
+        val session = sessionId ?: storedSessionId()
+        if (sessionId != null && !missionFinalized) {
+            reportClose(CloseProgress(CloseStage.MEASUREMENTS))
+            // At most a previously pending batch and one snapshot of the remaining readings.
+            repeat(2) {
+                if (sessionId != null && (pendingBatch != null || hasReadings())) {
                     sendMeasurements()
-                    if (sessionId == null) break
-                }
-                if (sessionId != null) {
-                    if (pendingBatch != null || hasReadings() || !finishMission()) return
+                    if (pendingBatch != null) {
+                        return closeFailed(CloseFailure(CloseStage.MEASUREMENTS, batchError ?: "배치 전송 실패"))
+                    }
+                    val result = latestDelivery
+                    if (result?.status == BatchDeliveryStatus.REJECTED || result?.status == BatchDeliveryStatus.FAILED) {
+                        closeWarning = CloseProgress(CloseStage.MEASUREMENTS, result.detail ?: "측정값 배치가 거절됐습니다.")
+                    }
                 }
             }
-            if (session != null && !confirmSessionClose(session)) return
-            sessionId = null
-            pendingBatch = null
-            pendingCompletion = null
-            listener = null
-            synchronized(lock) { latest.clear() }
-        } finally {
-            closingSession = false
-            main { target?.onSessionCloseFinished() }
+            if (sessionId != null) {
+                finishMission()?.let { return closeFailed(it) }
+                missionFinalized = true
+            }
         }
+        if (session != null) {
+            reportClose(CloseProgress(CloseStage.SESSION_CLOSE))
+            closeSessionError(session)?.let { error ->
+                return closeFailed(CloseFailure(
+                    CloseStage.SESSION_CLOSE, describeError(error), error !is ApiResult.HttpError || error.code >= 500
+                ))
+            }
+        }
+        sessionId = null
+        pendingBatch = null
+        pendingCompletion = null
+        synchronized(lock) { latest.clear() }
+        reportRecovered()
+        reportClose(closeWarning)
+        listener = null
+        return null
+    }
+
+    private fun closeFailed(failure: CloseFailure): CloseFailure {
+        reportError("${failure.stage.wire}: ${failure.detail}")
+        return failure
+    }
+
+    private fun confirmSessionClose(session: String): Boolean {
+        val error = closeSessionError(session) ?: return true
+        reportError("API-04 ${describeError(error)}")
+        return false
     }
 
     /** API-04 가 세션 종료, 미존재 또는 이미 종료됨을 확인한 경우만 저장 ID 를 지운다. */
-    private fun confirmSessionClose(session: String): Boolean {
+    private fun closeSessionError(session: String): ApiResult<Nothing>? {
         when (val result = api.closeSession(session)) {
             is ApiResult.Success -> Unit
-            is ApiResult.HttpError -> if (result.code != 404 && result.code != 409) {
-                reportError("API-04 ${result.code} ${result.message}")
-                return false
-            }
-            is ApiResult.NetworkError -> {
-                reportError("API-04 네트워크 오류: ${result.cause}")
-                return false
-            }
+            is ApiResult.HttpError -> if (result.code != 404 && result.code != 409) return result
+            is ApiResult.NetworkError -> return result
         }
         clearStoredSession()
         log("API-04 세션 종료 확인 $session")
-        return true
+        return null
     }
 
     /**
@@ -462,7 +604,7 @@ class ServerCollectionBackend(
 
     companion object {
         const val BATCH_INTERVAL_MILLIS = 10_000L
-        const val FLUSH_ATTEMPTS = 3
+        private val CLOSE_RETRY_DELAYS = longArrayOf(5, 10, 20, 40, 60)
         private const val SESSION_KEY = "collection_session_id"
         private const val SESSION_WORD = "세션"
     }

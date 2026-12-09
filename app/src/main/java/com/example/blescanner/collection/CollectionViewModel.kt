@@ -1,6 +1,8 @@
 package com.example.blescanner.collection
 
 import android.app.Application
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -34,6 +36,14 @@ class CollectionViewModel(application: Application) : AndroidViewModel(applicati
         log = { Log.d(TAG, it) }
     )
 
+    private val connectivity = application.getSystemService(ConnectivityManager::class.java)
+    private var observingNetwork = false
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            mainHandler.post { if (observingNetwork) backend.onNetworkAvailable() }
+        }
+    }
+
     private val scanner = SensorBleClient(application)
     private var controllerRef: CollectionController? = null
     private val visits = VisitCoordinator(
@@ -46,8 +56,24 @@ class CollectionViewModel(application: Application) : AndroidViewModel(applicati
     val controller = CollectionController(scanner, visits, HandlerScheduler(mainHandler), backend)
         .also { controllerRef = it }
 
+    init {
+        try {
+            connectivity?.let {
+                it.registerDefaultNetworkCallback(networkCallback)
+                observingNetwork = true
+            }
+        } catch (error: RuntimeException) {
+            Log.w(TAG, "네트워크 변경 감시를 시작하지 못했습니다.", error)
+        }
+    }
+
     override fun onCleared() {
+        if (observingNetwork) {
+            observingNetwork = false
+            connectivity?.unregisterNetworkCallback(networkCallback)
+        }
         controller.shutdown()
+        backend.disableAutomaticRetries()
         // 종료 flush(남은 배치 + API-04)는 이미 큐에 들어갔고, shutdown 은 그것을 끝까지 실행한다.
         worker.shutdown()
         scanner.onObservation = null

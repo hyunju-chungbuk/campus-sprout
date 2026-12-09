@@ -215,6 +215,9 @@ class CollectionFlowTest(unittest.TestCase):
         self.assertEqual(listed_longitudes("client-a"), longitudes)
         init_db(self.database_path)
         self.assertEqual(listed_longitudes("client-a"), longitudes)
+        with self.assertLogs(app.logger, "WARNING"), patch("routes_collection.urlopen", side_effect=TimeoutError):
+            fallback = self.assert_status(self.request("GET", "/sensors"), 200)
+        self.assertEqual({sensor["sensorId"]: sensor["lon"] for sensor in fallback["sensors"]}, longitudes)
 
         average = fsum(
             EARTH_RADIUS * radians(abs(longitudes[a] - longitudes[b]))
@@ -226,6 +229,18 @@ class CollectionFlowTest(unittest.TestCase):
         }), 200)
         self.assertAlmostEqual(completed["averageDistanceMeters"], average)
         self.assertEqual(completed["reward"], {"grade": "basic", "quantity": 1})
+
+    def test_public_map_outage_never_pins_new_global_coordinates_or_exposes_another_mission(self):
+        self.register_sensor_map()
+        self.assert_status(self.post("/collection/sessions"), 201)
+        with closing(connect_db(self.database_path)) as db, db:
+            db.execute("INSERT INTO sensors (sensor_id, lat, lon, enabled) VALUES ('sensor 07', 1, 2, 1)")
+        before = self.rows("SELECT * FROM mission_sensor_coordinates")
+        with self.assertLogs(app.logger, "WARNING"), patch("routes_collection.urlopen", side_effect=TimeoutError):
+            catalog = self.assert_status(self.request("GET", "/sensors"), 200)["sensors"]
+            self.assert_status(self.request("GET", "/sensors", "client-b"), 503)
+        self.assertEqual(catalog[-1], {"sensorId": "sensor 07", "lat": None, "lon": None, "enabled": True})
+        self.assertEqual(self.rows("SELECT * FROM mission_sensor_coordinates"), before)
 
     def test_unregistered_coordinates_can_be_added_to_an_active_mission(self):
         self.assert_status(self.post("/collection/sessions"), 201)
