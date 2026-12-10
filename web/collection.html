@@ -331,8 +331,7 @@ $("btnToggle").onclick = () => {
 };
 $("btnResult").onclick = goMission;
 $("btnHome").onclick = () => { if (NATIVE) callNative("finishScreen"); else location.href = "home.html" + (MOCK ? "?mock" : ""); };
-$("btnBack").onclick = $("btnHome").onclick;
-
+if ($("btnBack")) $("btnBack").onclick = () => callNative("finishScreen") ?? history.back();
 /* ================= 시작 ================= */
 renderCollection(parse(callNative("getCollectionState")) || { state: "idle", error: null });   // 화면 전환 뒤 복원
 renderMission(null);
