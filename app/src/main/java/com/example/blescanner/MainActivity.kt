@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.view.View
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -17,6 +18,11 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.updatePadding
 import androidx.webkit.WebViewAssetLoader
 import com.example.blescanner.bridge.BridgeHost
 import com.example.blescanner.bridge.CollectionError
@@ -57,8 +63,10 @@ class MainActivity : AppCompatActivity(), BridgeHost {
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         setContentView(R.layout.activity_main)
         webView = findViewById(R.id.webView)
+        applySystemBarInsets(findViewById(R.id.webContainer))
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
 
         webView.settings.apply {
@@ -78,9 +86,19 @@ class MainActivity : AppCompatActivity(), BridgeHost {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (webView.canGoBack()) {
-                    webView.goBack()
+                if (isHomePage(webView.url)) {
+                    webView.evaluateJavascript("typeof window.dismissHomeSheet === 'function' && window.dismissHomeSheet()") { handled ->
+                        if (handled != "true") navigateBack()
+                    }
                 } else {
+                    navigateBack()
+                }
+            }
+
+            private fun navigateBack() {
+                if (isFinishing || isDestroyed) return
+                if (webView.canGoBack()) webView.goBack()
+                else {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
                 }
@@ -90,6 +108,20 @@ class MainActivity : AppCompatActivity(), BridgeHost {
         if (savedInstanceState == null || webView.restoreState(savedInstanceState) == null) {
             loadStartPage()
         }
+    }
+
+    private fun applySystemBarInsets(container: View) {
+        WindowCompat.getInsetsController(window, container).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+        val handled = WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+        ViewCompat.setOnApplyWindowInsetsListener(container) { view, insets ->
+            val safe = insets.getInsets(handled)
+            view.updatePadding(safe.left, safe.top, safe.right, safe.bottom)
+            WindowInsetsCompat.Builder(insets).setInsets(handled, Insets.NONE).build()
+        }
+        ViewCompat.requestApplyInsets(container)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -124,6 +156,17 @@ class MainActivity : AppCompatActivity(), BridgeHost {
     override fun hasPage(page: String): Boolean = assetExists(page)
 
     override fun openPage(page: String) {
+        if (page == AppConfig.HOME_PAGE) {
+            val history = webView.copyBackForwardList()
+            val previousHome = (history.currentIndex downTo 0).firstOrNull { index ->
+                isHomePage(history.getItemAtIndex(index).url)
+            }
+            if (previousHome != null) {
+                val steps = previousHome - history.currentIndex
+                if (steps != 0) webView.goBackOrForward(steps)
+                return
+            }
+        }
         webView.loadUrl(assetUrl(page))
     }
 

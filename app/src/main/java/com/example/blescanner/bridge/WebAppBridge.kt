@@ -75,6 +75,9 @@ class WebAppBridge(
     @JavascriptInterface
     fun openMission() = open(AppConfig.MISSION_PAGE)
 
+    @JavascriptInterface
+    fun openHome() = open(AppConfig.HOME_PAGE)
+
     /** 센서 지도 화면은 아직 없을 수 있다. 페이지가 없으면 "준비 중이에요" 안내만 띄운다. */
     @JavascriptInterface
     fun openSensorMap() = open(AppConfig.SENSOR_MAP_PAGE)
