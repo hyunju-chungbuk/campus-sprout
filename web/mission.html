@@ -121,18 +121,19 @@
       </div>
       <div>
         <div id="rewardText">아직 없어요</div>
-        <div id="rewardSub">센서 5개를 모으면 영양제를 받아요</div>
+        <div id="rewardSub">수집 종료 후 미션이 승인되면 영양제를 받아요</div>
       </div>
     </div>
   </section>
 
   <!-- 인정 센서 5개 -->
   <section class="card">
-    <h2>인정된 센서</h2>
+    <h2 id="listTitle">인정된 센서</h2>
     <ul class="list" id="sensorList"><li class="empty">아직 인정된 센서가 없어요</li></ul>
   </section>
 
   <button class="btn" id="btnNext" disabled="">다음 미션 시작</button>
+  <button class="btn sub" id="btnRetryClose" hidden>수집 종료 재시도</button>
   <button class="btn sub" id="btnHome">식물 메인으로</button>
 
   <div id="toast" class="">서버에 연결할 수 없어요</div>
@@ -156,7 +157,8 @@ function clientId() {
   } catch (e) { return "web-test"; }
 }
 async function api(path, method = "GET", body = null) {
-  const res = await fetch(CONFIG.BASE_URL + path, {
+  const base = callNative("getBaseUrl") || CONFIG.BASE_URL;
+  const res = await fetch(base + path, {
     method,
     headers: { "Content-Type": "application/json", "X-Client-Id": clientId() },
     body: body ? JSON.stringify(body) : (method === "POST" ? "{}" : undefined),
@@ -187,32 +189,57 @@ const GRADE = {
 };
 const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+let mission = null;
+
+function sessionCloseState() {
+  return NATIVE ? callNative("getSessionCloseState") : "closed";
+}
+
 function render(m) {
+  mission = m;
   const done = !!m && m.state === "completed";
   const goal = (m && m.goal) || 5;
+  const count = m ? m.distinctCount : 0;
+  const remaining = Math.max(0, goal - count);
+  const close = sessionCloseState();
 
   $("heroIcon").textContent = done ? "🎉" : "🌱";
   $("heroTitle").textContent = !m ? "진행 중인 미션이 없어요" : done ? "미션 완료!" : "미션 진행 중";
-  $("heroSub").textContent = !m ? "식물 메인에서 수집을 시작해 보세요"
-    : done ? "서로 다른 센서 5개를 모두 모았어요" : `센서를 ${goal - m.distinctCount}개 더 모아야 해요`;
+  if (close === "retry") {
+    $("heroSub").textContent = "수집 종료를 확인하지 못했어요. 종료를 다시 시도해 주세요";
+  } else if (close === "closing") {
+    $("heroSub").textContent = "수집 종료를 확인하는 중이에요";
+  } else if (!m) {
+    $("heroSub").textContent = "식물 메인에서 수집을 시작해 보세요";
+  } else if (done) {
+    $("heroSub").textContent = close === "closed"
+      ? `최적의 센서 ${goal}개가 검증됐어요`
+      : "수집이 종료되면 다음 미션을 시작할 수 있어요";
+  } else {
+    $("heroSub").textContent = remaining > 0
+      ? `센서를 ${remaining}개 더 모은 뒤 수집을 종료해 주세요`
+      : `후보 ${count}개 · 수집을 종료하면 최적의 ${goal}개를 검증해요`;
+  }
 
-  $("progress").textContent = m ? `${m.distinctCount} / ${goal}` : `- / ${goal}`;
+  $("progress").textContent = m ? `${Math.min(count, goal)} / ${goal}` : `- / ${goal}`;
   $("distance").innerHTML = m && m.averageDistanceMeters != null
     ? `${Math.round(m.averageDistanceMeters)}<small>m</small>` : "-";
 
   const r = m && m.reward;
   const g = r && GRADE[r.grade];
   $("bottle").className = "bottle " + (r ? r.grade : "");
-  $("rewardText").textContent = g ? `${g.name} ${r.quantity || 1}개 획득` : done ? "보상 확인 중" : "아직 없어요";
-  $("rewardSub").textContent = g ? `${g.rule} · 사용하면 성장도 +${g.plus}` : "센서 5개를 모으면 영양제를 받아요";
+  $("rewardText").textContent = g ? `${g.name} ${r.quantity}개 획득` : done ? "보상 확인 중" : "아직 없어요";
+  $("rewardSub").textContent = g ? `${g.rule} · 사용하면 성장도 +${g.plus}`
+    : "수집 종료 후 미션이 승인되면 영양제를 받아요";
 
   const ids = (m && m.sensorIds) || [];
+  $("listTitle").textContent = done ? "최종 선택된 센서" : "인정된 센서 후보";
   $("sensorList").innerHTML = ids.length
     ? ids.map(id => `<li>${escapeHtml(id)}</li>`).join("")
     : `<li class="empty">아직 인정된 센서가 없어요</li>`;
 
-  // 미션 미완료 시 다음 미션 버튼 비활성화 (API 명세서 9.4)
-  $("btnNext").disabled = !done;
+  $("btnNext").disabled = busy || !done || close !== "closed";
+  $("btnRetryClose").hidden = close !== "retry";
 }
 
 let toastTimer;
@@ -221,9 +248,14 @@ function toast(msg) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 1800);
 }
 
+let missionRequest = 0;
 async function refresh() {
-  try { render(await request("/mission/current")); }
-  catch (e) {
+  const version = ++missionRequest;
+  try {
+    const latest = await request("/mission/current");
+    if (version === missionRequest) render(latest);
+  } catch (e) {
+    if (version !== missionRequest) return;
     if (e.status === 404) render(null);
     else { render(null); toast("서버에 연결할 수 없어요"); }
   }
@@ -231,24 +263,34 @@ async function refresh() {
 
 let busy = false;
 $("btnNext").onclick = async () => {
-  if (busy) return; busy = true;
+  if (busy || mission?.state !== "completed" || sessionCloseState() !== "closed") return;
+  busy = true;
+  render(mission);
   try {
-    await request("/mission/next", "POST");
-    toast("새 미션을 시작했어요! 0 / 5");
+    const next = await request("/mission/next", "POST");
+    ++missionRequest;
+    render(next);
+    toast(`새 미션을 시작했어요! 0 / ${next.goal}`);
     setTimeout(() => {
       if (callNative("openCollection") === null && !NATIVE) location.href = "collection.html" + (MOCK ? "?mock" : "");
       else refresh();
     }, 700);
   } catch (e) {
-    toast(e.status === 409 ? "아직 미션이 끝나지 않았어요" : "다음 미션을 시작하지 못했어요");
+    toast(e.status === 409 ? e.message : "다음 미션을 시작하지 못했어요");
     refresh();
-  } finally { busy = false; }
+  } finally {
+    busy = false;
+    render(mission);
+  }
+};
+$("btnRetryClose").onclick = () => {
+  if (sessionCloseState() === "retry") callNative("stopCollection");
 };
 $("btnHome").onclick = () => { if (NATIVE) callNative("finishScreen"); else location.href = "home.html" + (MOCK ? "?mock" : ""); };
 $("btnBack").onclick = $("btnHome").onclick;
 
-// 앱이 완료를 알려 주면 다시 조회
 window.onMissionCompleted = refresh;
+window.onCollectionState = refresh;
 
 refresh();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });

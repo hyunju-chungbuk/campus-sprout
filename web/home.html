@@ -684,6 +684,19 @@
       <svg viewBox="0 0 24 24"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3"/></svg>
     </button>
     <div class="label">도감</div>
+<!-- 우측 상단: 환경 센서 위젯 -->
+<div class="env-panel" id="envPanel">
+  <div class="env-row" id="chipTemp">
+    <span class="env-icon">🌡️</span>
+    <span class="env-name">온도</span>
+    <strong class="env-val" id="tempVal">확인 중</strong>
+  </div>
+  <div class="env-divider"></div>
+  <div class="env-row" id="chipCo2">
+    <span class="env-icon">🫧</span>
+    <span class="env-name">CO₂</span>
+    <strong class="env-val" id="co2Val">확인 중</strong>
+    <span class="status-dot" id="airDot"></span>
   </div>
 
  <div id="plantWrap" class="loading"><svg id="plant" viewBox="0 0 300 310" role="img" aria-label="화분에 심긴 식물"><defs>
@@ -739,13 +752,16 @@
     <button class="act" id="btnWater">
       <span class="circle"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 2.5C12 2.5 5.5 10 5.5 14.5a6.5 6.5 0 0 0 13 0C18.5 10 12 2.5 12 2.5Z"/></svg></span>
       <span id="waterLabel">물주기</span>
+    <button class="act" id="btnWater" disabled>
+      <span class="circle"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 2.500C12 2.500 5.500 10 5.500 14.500a6.500 6.500 0 0 0 13 0C18.500 10 12 2.500 12 2.500Z"/></svg></span>
+      <span id="waterLabel">물주기 확인 중</span>
     </button>
     <button class="act mid idle" id="btnCollect">
       <span class="circle"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" style="width:42px;height:42px">
         <path class="wifi-wave" d="M2.5 9.5a14 14 0 0 1 19 0"/><path class="wifi-wave" d="M6 13a9 9 0 0 1 12 0"/><path class="wifi-wave" d="M9.3 16.3a4.3 4.3 0 0 1 5.4 0"/><circle cx="12" cy="19.5" r="1.2" fill="#fff"/></svg></span>
       <span id="collectLabel">센서 수집</span>
     </button>
-    <button class="act" id="btnNutri">
+    <button class="act" id="btnNutri" disabled>
       <span class="circle">
         <svg viewBox="0 0 24 24"><rect x="9" y="1.5" width="6" height="3" rx="1" fill="#5A4A2A"/><path d="M8 5h8v2.2l1.5 2.3V20a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2V9.5L8 7.2Z" fill="#fff"/></svg>
         <span id="badge" hidden>0</span>
@@ -825,12 +841,26 @@ const mockState = {
 async function mockApi(path, method, body) {
   if (path === "/game/state") return JSON.parse(JSON.stringify(mockState));
   if (path === "/mission/current") return { distinctCount: 3, goal: 5, state: "collecting", reward: null };
+
+const mockState = { growth: 42, stage: "growing",
+  environment: { temperature: "normal", co2: "normal" }, nutrients: { basic: 1, advanced: 2, premium: 0 }, waterAvailable: true };
+function mockGrowth(growth) {
+  mockState.growth = growth;
+  mockState.stage = growth >= CONFIG.BLOOM_AT ? "flowering"
+    : growth < CONFIG.SPROUT_UNTIL ? "sprout" : "growing";
+}
+async function mockApi(path, method, body) {
+  if (path === "/game/state") return JSON.parse(JSON.stringify(mockState));
+  if (path === "/mission/current") return { distinctCount: 3, goal: 5, state: "collecting", reward: null };
+
+
   if (path === "/game/water") {
     if (!mockState.waterAvailable) {
       const e = new Error("오늘은 이미 물을 줬어요");
       e.status = 409;
       throw e;
     }
+
     if (mockState.growth >= 79 && mockState.growth < 80) {
       const e = new Error("개화 전 물주기 성장도 한도에 도달했어요");
       e.status = 409;
@@ -846,6 +876,21 @@ async function mockApi(path, method, body) {
     mockState.nutrients[body.grade]--;
     mockState.growth = Math.min(100, mockState.growth + add);
     return {};
+
+    const maximum = mockState.growth < CONFIG.BLOOM_AT ? CONFIG.BLOOM_AT - 1 : 100;
+    mockGrowth(Math.min(maximum, mockState.growth + 1));
+    mockState.waterAvailable = false;
+    return { growth: mockState.growth, stage: mockState.stage, waterAvailable: false };
+  }
+
+  if (path === "/game/nutrients") {
+    const grade = body.grade;
+    const add = { basic: 10, advanced: 20, premium: 30 }[grade];
+    if (!mockState.nutrients[grade]) { const e = new Error("해당 등급 영양제가 없어요"); e.status = 409; throw e; }
+    mockState.nutrients[grade]--;
+    mockGrowth(Math.min(100, mockState.growth + add));
+    return { growth: mockState.growth, stage: mockState.stage, grade, remaining: mockState.nutrients[grade] };
+
   }
 }
 
@@ -942,6 +987,36 @@ function render(s) {
 
   const canWater = s.waterAvailable === true;
   $("waterLabel").textContent = canWater ? "물주기 가능" : "물주기 완료";
+const TEMPERATURE = {
+  low: { label: "저온", cls: "cold" },
+  normal: { label: "적정", cls: "" },
+  high: { label: "고온", cls: "hot" },
+};
+const CO2 = {
+  low: { label: "낮음", sky: "#CFE9A0" },
+  normal: { label: "보통", sky: "#F3E6A8" },
+  high: { label: "높음", sky: "#C9CBC9" },
+};
+const STAGES = { sprout: "sprout", growing: "growing", flowering: "bloom" };
+
+function render(s) {
+  state = s;
+  const stage = STAGES[s.stage] ||
+    (s.growth >= CONFIG.BLOOM_AT ? "bloom" : s.growth < CONFIG.SPROUT_UNTIL ? "sprout" : "growing");
+  const t = TEMPERATURE[s.environment?.temperature];
+  const c = CO2[s.environment?.co2];
+  plantWrap.className = `${stage} ${t?.cls || ""}`.trim();
+  app.style.setProperty("--sky", c?.sky || "#F4F1DF");
+  $("tempVal").textContent = t?.label || "확인 중";
+  $("co2Val").textContent = c?.label || "확인 중";
+
+  $("barFill").style.width = Math.min(100, s.growth) + "%";
+  $("barText").textContent = stage === "bloom"
+    ? `성장도 ${s.growth} · 활짝 피었어요! 🌸`
+    : `성장도 ${s.growth} · 개화까지 ${Math.max(0, CONFIG.BLOOM_AT - s.growth)} 남았어요`;
+
+  const canWater = s.waterAvailable === true;
+  $("waterLabel").textContent = canWater ? "물주기 가능" : "오늘 물주기 완료";
   $("btnWater").classList.toggle("off", !canWater);
   $("btnWater").disabled = !canWater;
 
@@ -949,6 +1024,8 @@ function render(s) {
   const total = (n.basic || 0) + (n.advanced || 0) + (n.premium || 0);
   $("badge").hidden = total === 0;
   $("badge").textContent = total;
+  $("badge").hidden = total === 0; $("badge").textContent = total;
+  $("btnNutri").disabled = false;
   $("btnNutri").classList.toggle("off", total === 0);
 
   ["basic", "advanced", "premium"].forEach(g => {
@@ -957,16 +1034,29 @@ function render(s) {
   });
 }
 
+let announcedRewardMission = null;
 function renderMission(m) {
   if (!m) { $("missionLabel").textContent = "미션 0/5"; return; }
   $("missionLabel").textContent = `미션 ${m.distinctCount}/${m.goal}`;
+  const count = m?.distinctCount ?? 0;
+  const goal = m?.goal ?? 5;
+  $("missionLabel").textContent = m?.state === "completed" ? "미션 완료"
+    : count > goal ? `미션 후보 ${count}개` : `미션 ${count}/${goal}`;
+  if (m?.state === "completed" && m.reward && m.missionId !== announcedRewardMission) {
+    const g = { basic: "일반", advanced: "고급", premium: "최고급" }[m.reward.grade] || "";
+    announcedRewardMission = m.missionId;
+    setNotice(`${g} 영양제 ${m.reward.quantity}개를 받았어요`);
+  }
 }
 
 function setCollecting(on) {
   $("btnCollect").classList.toggle("on", !!on);
   $("btnCollect").classList.toggle("idle", !on);
-  $("collectLabel").textContent = on ? "수집 중" : "센서 수집";
+  const close = callNative("getSessionCloseState");
+  $("collectLabel").textContent = on ? "수집 중" : close === "closing" ? "수집 종료 중"
+    : close === "retry" ? "수집 종료 확인" : "센서 수집";
 }
+function setNotice(text) { if (text) toast(text); }
 
 let toastTimer;
 function toast(msg) {
@@ -977,17 +1067,39 @@ function toast(msg) {
   toastTimer = setTimeout(() => t.classList.remove("show"), 1800);
 }
 
+let stateRequest = 0;
+let missionRequest = 0;
 async function refreshState() {
-  try { render(await request("/game/state")); }
-  catch (e) { toast(e.status === 404 ? "게임 상태가 없어요" : "서버에 연결할 수 없어요"); }
+  const version = ++stateRequest;
+  try {
+    const latest = await request("/game/state");
+    if (version === stateRequest) render(latest);
+  } catch (e) {
+    if (version === stateRequest) toast(e.status === 404 ? "게임 상태가 없어요" : "서버에 연결할 수 없어요");
+  }
 }
 
 async function refreshMission() {
-  try { renderMission(await request("/mission/current")); }
-  catch (e) { renderMission(null); }
+  const version = ++missionRequest;
+  try {
+    const latest = await request("/mission/current");
+    if (version === missionRequest) renderMission(latest);
+  } catch (e) {
+    if (version === missionRequest && e.status === 404) renderMission(null);
+  }
 }
 
 function refreshAll() { refreshState(); refreshMission(); }
+function applyGameChange(change) {
+  ++stateRequest;
+  render({ ...state, ...change });
+}
+window.onMissionCompleted = refreshAll;
+window.onCollectionState = () => {
+  const collecting = !!callNative("isCollecting");
+  setCollecting(collecting);
+  if (!collecting && callNative("getSessionCloseState") === "closed") refreshAll();
+};
 
 let busy = false;
 async function act(fn) {
@@ -1016,6 +1128,17 @@ $("btnCollect").onclick = () => act(async () => {
   } finally {
     setTimeout(() => setCollecting(false), 700);
   }
+  if (!state || !state.waterAvailable) return;
+  const before = state.growth;
+  try {
+    const result = await request("/game/water", "POST");
+    applyGameChange(result);
+    const gain = result.growth - before;
+    toast(gain > 0 ? `물을 줬어요 💧 성장도 +${gain}` : "물을 줬어요 💧 성장도 상한에 도달했어요");
+  } catch (e) {
+    toast(e.status === 409 ? "오늘은 이미 물을 줬어요" : "물주기에 실패했어요");
+  }
+  await refreshState();
 });
 
 $("btnNutri").onclick = () => {
@@ -1040,6 +1163,19 @@ document.querySelectorAll(".grade").forEach(btn => btn.onclick = () => act(async
     toast(e.status === 409 ? "영양제가 부족하거나 사용할 수 없어요" : "영양제 사용에 실패했어요");
     await refreshState();
   }
+  const grade = btn.dataset.grade; closeSheet();
+  try {
+    const result = await request("/game/nutrients", "POST", { grade });
+    applyGameChange({
+      growth: result.growth,
+      stage: result.stage,
+      nutrients: { ...state.nutrients, [result.grade]: result.remaining },
+    });
+    toast("영양제를 사용했어요 ✨");
+  } catch (e) {
+    toast(e.status === 409 ? "해당 등급 영양제가 없어요" : "영양제 사용에 실패했어요");
+  }
+  await refreshState();
 }));
 
 $("btnBook").onclick = () => {
@@ -1063,6 +1199,29 @@ $("btnMission").onclick = () => {
 };
 
 console.log("MOCK:", MOCK, "state:", mockState);
+$("btnMission").onclick = () => {
+  if (NATIVE) callNative("openMission");
+  else location.href = "mission.html" + (MOCK ? "?mock" : "");
+};
+const BOOK = [
+  { icon: "🌱", name: "새싹",        desc: `성장도 0 ~ ${CONFIG.SPROUT_UNTIL - 1}`,               from: 0 },
+  { icon: "🪴", name: "자라는 식물",  desc: `성장도 ${CONFIG.SPROUT_UNTIL} ~ ${CONFIG.BLOOM_AT - 1}`, from: CONFIG.SPROUT_UNTIL },
+  { icon: "🌸", name: "활짝 핀 꽃",   desc: `성장도 ${CONFIG.BLOOM_AT} 이상`,                       from: CONFIG.BLOOM_AT },
+];
+function renderBook() {
+  const g = state ? state.growth : 0;
+  $("bookList").innerHTML = BOOK.map(b => {
+    const open = g >= b.from;
+    return `<div class="book-item ${open ? "" : "locked"}">
+      <span class="book-icon">${open ? b.icon : "🔒"}</span>
+      <div><b>${open ? b.name : "???"}</b><small>${open ? b.desc : "아직 만나지 못했어요"}</small></div>
+    </div>`;
+  }).join("");
+}
+$("btnBook").onclick = () => { renderBook(); app.classList.add("book-open"); };
+$("bookClose").onclick = closeSheet;
+
+setCollecting(MOCK || !!callNative("isCollecting"));
 refreshAll();
 </script>
 </body>

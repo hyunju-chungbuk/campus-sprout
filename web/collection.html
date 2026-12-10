@@ -90,6 +90,13 @@
   .btn.sub { background: #fff; color: var(--green-d); border: 2px solid var(--green); box-shadow: none; }
   .btn:disabled { background: #C3C9B6; color: #fff; border-color: #C3C9B6; box-shadow: none; }
 
+  #btnHome + .card { margin-top: 12px; }
+  #registeredSensors, #batchResults { max-height: 225px; overflow-y: auto; }
+  .report-status { margin: 0 0 8px; font-size: 13px; color: var(--sub); }
+  #closeProgress { margin-top: 8px; overflow-wrap: anywhere; }
+  #collectionDebug summary { color: var(--green-d); font-weight: 700; cursor: pointer; }
+  #collectionDebug pre { margin-top: 10px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+
   /* ---------- 토스트 ---------- */
   #toast {
     position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 30;
@@ -119,6 +126,7 @@
       </div>
     </div>
     <div id="errorBox" hidden=""></div>
+    <p id="closeProgress" class="report-status" role="status" hidden></p>
   </section>
 
   <!-- 2. 미션 진행도 -->
@@ -126,7 +134,7 @@
     <h2>미션 진행도</h2>
     <div class="progress-head">
       <div id="progressText">0 / 5</div>
-      <div id="progressSub">5개 더 모으면 완료</div>
+      <div id="progressSub">센서 5개를 모은 뒤 수집을 종료해 주세요</div>
     </div>
     <div class="slots" id="slots"><div class="slot ">1</div><div class="slot ">2</div><div class="slot ">3</div><div class="slot ">4</div><div class="slot ">5</div></div>
   </section>
@@ -149,6 +157,27 @@
   <button class="btn" id="btnToggle">수집 시작</button>
   <button class="btn sub" id="btnResult" disabled="">미션 결과 확인</button>
   <button class="btn sub" id="btnHome">식물 메인으로</button>
+
+  <section class="card">
+    <h2>등록 센서 목록</h2>
+    <p id="registeredStatus" class="report-status" role="status"></p>
+    <ul class="list" id="registeredSensors">
+      <li class="empty">등록 센서 목록을 불러오는 중이에요</li>
+    </ul>
+    <button class="btn sub" id="btnReloadSensors" hidden>센서 목록 다시 불러오기</button>
+  </section>
+
+  <section class="card">
+    <h2>최근 측정값 전송 결과</h2>
+    <ul class="list" id="batchResults" aria-live="polite">
+      <li class="empty">아직 전송 결과가 없어요</li>
+    </ul>
+  </section>
+
+  <details class="card" id="collectionDebug">
+    <summary>수집 진단 정보</summary>
+    <pre id="debugOutput"></pre>
+  </details>
 
   <div id="toast" class="">서버에 연결할 수 없어요</div>
 </div>
@@ -175,7 +204,8 @@ function clientId() {
   } catch (e) { return "web-test"; }
 }
 async function api(path, method = "GET", body = null) {
-  const res = await fetch(CONFIG.BASE_URL + path, {
+  const base = callNative("getBaseUrl") || CONFIG.BASE_URL;
+  const res = await fetch(base + path, {
     method,
     headers: { "Content-Type": "application/json", "X-Client-Id": clientId() },
     body: body ? JSON.stringify(body) : (method === "POST" ? "{}" : undefined),
@@ -187,14 +217,14 @@ async function api(path, method = "GET", body = null) {
 }
 
 /* ================= 브라우저 테스트용 가짜 데이터 (?mock) ================= */
-const mock = { collecting: false, sensorIds: ["sensor 18", "sensor 19"], timer: null };
+const mock = { collecting: false, completed: false, sensorIds: ["sensor 18", "sensor 19"], timer: null };
 const MOCK_POOL = ["sensor 07", "sensor 21", "sensor 03", "sensor 18", "sensor 30"];
 async function mockApi(path) {
   if (path === "/mission/current") {
-    const n = mock.sensorIds.length;
-    return { missionId: "m001", sensorIds: mock.sensorIds.slice(), distinctCount: n, goal: 5,
-             state: n >= 5 ? "completed" : "collecting", averageDistanceMeters: n >= 5 ? 85.0 : null,
-             reward: n >= 5 ? { grade: "advanced", quantity: 1 } : null };
+    const ids = mock.completed ? mock.sensorIds.slice(0, 5) : mock.sensorIds.slice();
+    return { missionId: "m001", sensorIds: ids, distinctCount: ids.length, goal: 5,
+             state: mock.completed ? "completed" : "collecting", averageDistanceMeters: mock.completed ? 85.0 : null,
+             reward: mock.completed ? { grade: "advanced", quantity: 1 } : null };
   }
   if (path === "/sensors") return { sensors: [] };
 }
@@ -207,13 +237,19 @@ const mockNative = {
       const id = MOCK_POOL[Math.floor(Math.random() * MOCK_POOL.length)];
       onSensorReading({ sensorId: id, temperatureC: +(20 + Math.random() * 8).toFixed(1),
                         co2Ppm: Math.round(600 + Math.random() * 900), rssi: -50 - Math.round(Math.random() * 40) });
-      if (!mock.sensorIds.includes(id)) mock.sensorIds.push(id);
-      if (mock.sensorIds.length >= 5) { clearInterval(mock.timer); onMissionCompleted(); }
+      if (!mock.sensorIds.includes(id)) {
+        mock.sensorIds.push(id);
+        refreshMission();
+      }
     }, 1500);
   },
   stopCollection() {
-    clearInterval(mock.timer); mock.collecting = false;
+    clearInterval(mock.timer);
+    mock.collecting = false;
+    const justCompleted = !mock.completed && mock.sensorIds.length >= 5;
+    if (justCompleted) mock.completed = true;
     onCollectionState({ state: "idle", error: null });
+    if (justCompleted) onMissionCompleted();
   },
 };
 const request = p => MOCK ? mockApi(p) : api(p);
@@ -221,6 +257,8 @@ const native = (fn, ...a) => MOCK ? (mockNative[fn] ? mockNative[fn](...a) : nul
 
 /* ================= 화면 상태 ================= */
 let collecting = false;
+let collectionState = null;
+let latestReport = null;
 let mission = null;                    // API-05 응답
 const readings = {};                   // sensorId → 최근 측정값 (onSensorReading)
 
@@ -228,7 +266,7 @@ const ERROR_TEXT = {
   PERMISSION_DENIED: "블루투스·위치 권한이 필요해요. 설정에서 권한을 허용해 주세요.",
   BLUETOOTH_OFF:     "블루투스가 꺼져 있어요. 블루투스를 켜고 다시 시작해 주세요.",
   NO_SENSOR:         "주변에서 센서를 찾지 못했어요. 센서 가까이 이동해 주세요.",
-  SERVER_ERROR:      "서버에 전송하지 못했어요. 수집 기록은 보관 중이고 자동으로 다시 보내요.",
+  SERVER_ERROR:      "서버 연결에 실패했어요.",
 };
 const GPS_TEXT = {
   ok:                { text: "방문 확인됨", cls: "" },
@@ -239,30 +277,49 @@ const GPS_TEXT = {
 
 const parse = j => { if (j == null) return null; if (typeof j === "string") { try { return JSON.parse(j); } catch (e) { return null; } } return j; };
 
+function sessionCloseState() {
+  return callNative("getSessionCloseState") || (collecting ? "open" : "closed");
+}
+
 function renderCollection(s) {
+  collectionState = s;
   collecting = !!s && s.state === "collecting";
+  const close = sessionCloseState();
+  const closing = close === "closing";
+  const retry = close === "retry";
   $("statusCard").classList.toggle("collecting", collecting);
-  $("stateText").textContent = collecting ? "수집 중" : "수집 대기 중";
-  $("stateSub").textContent = collecting
-    ? "다른 화면으로 가도 수집은 계속돼요"
+  $("stateText").textContent = collecting ? "수집 중" : closing ? "수집 종료 처리 중" : retry ? "수집 종료 확인 필요" : "수집 대기 중";
+  $("stateSub").textContent = collecting ? "다른 화면으로 가도 수집은 계속돼요"
+    : closing ? "남은 측정값과 미션 결과를 처리하고 있어요"
+    : retry ? (latestReport?.close?.retryInSeconds
+      ? "잠시 후 자동으로 재시도해요"
+      : "연결이나 오류 원인을 확인한 뒤 종료를 다시 시도해 주세요")
     : "수집 시작을 누르면 주변 센서를 찾아요";
   const err = s && s.error;
   $("errorBox").hidden = !err;
   $("errorBox").textContent = err ? (ERROR_TEXT[err] || "문제가 생겼어요: " + err) : "";
   const btn = $("btnToggle");
-  btn.textContent = collecting ? "수집 종료" : "수집 시작";
-  btn.classList.toggle("stop", collecting);
+  btn.disabled = closing;
+  btn.textContent = retry ? "수집 종료 재시도" : closing ? "수집 종료 처리 중" : collecting ? "수집 종료" : "수집 시작";
+  btn.classList.toggle("stop", collecting || retry);
+  renderCloseProgress(latestReport?.close, closing);
 }
 
 function renderMission(m) {
   mission = m;
   const goal = (m && m.goal) || 5;
-  const ids = (m && m.sensorIds) || [];
   const count = m ? m.distinctCount : 0;
   const done = !!m && m.state === "completed";
+  const remaining = Math.max(0, goal - count);
+  const reward = m && m.reward;
+  const grade = reward && { basic: "일반", advanced: "고급", premium: "최고급" }[reward.grade];
 
-  $("progressText").textContent = `${count} / ${goal}`;
-  $("progressSub").textContent = done ? "미션 완료! 결과를 확인하세요 🎉" : `${Math.max(0, goal - count)}개 더 모으면 완료`;
+  $("progressText").textContent = `${Math.min(count, goal)} / ${goal}`;
+  $("progressSub").textContent = done
+    ? (grade ? `미션 완료 · ${grade} 영양제 ${reward.quantity}개 획득` : "미션 완료 · 결과를 확인해 주세요")
+    : remaining > 0
+      ? `${remaining}개 더 모은 뒤 수집을 종료해 주세요`
+      : `후보 ${count}개 · 수집을 종료하면 최적의 ${goal}개를 검증해요`;
   $("slots").innerHTML = Array.from({ length: goal }, (_, i) =>
     `<div class="slot ${i < count ? "on" : ""}">${i < count ? "✓" : i + 1}</div>`).join("");
   $("btnResult").disabled = !done;
@@ -271,13 +328,14 @@ function renderMission(m) {
 
 function renderList() {
   const accepted = (mission && mission.sensorIds) || [];
-  const seen = Object.keys(readings).filter(id => !accepted.includes(id));
+  const done = mission && mission.state === "completed";
+  const seen = done ? [] : Object.keys(readings).filter(id => !accepted.includes(id));
   const all = [...accepted, ...seen];
-  $("listTitle").textContent = `수집한 센서 (${accepted.length}개 인정)`;
+  $("listTitle").textContent = done ? `선택된 센서 (${accepted.length}개)` : `수집한 센서 (${accepted.length}개 인정)`;
   if (!all.length) { $("sensorList").innerHTML = `<li class="empty">아직 수집한 센서가 없어요</li>`; return; }
   $("sensorList").innerHTML = all.map(id => {
     const r = readings[id];
-    const tag = accepted.includes(id) ? `<span class="tag ok">인정</span>` : `<span class="tag new">확인 중</span>`;
+    const tag = accepted.includes(id) ? `<span class="tag ok">${done ? "선택" : "인정"}</span>` : `<span class="tag new">확인 중</span>`;
     const meta = r
       ? `${r.temperatureC != null ? r.temperatureC + "℃" : "-"} · CO₂ ${r.co2Ppm != null ? r.co2Ppm : "-"}ppm<br>신호 ${r.rssi != null ? r.rssi + "dBm" : "-"}`
       : "측정값 대기";
@@ -286,22 +344,109 @@ function renderList() {
 }
 const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
+const BATCH_STATUS = { sent: "전송 완료", retry: "재전송 대기", rejected: "전체 거부", failed: "전송 실패" };
+const BLE_FAILURE = {
+  no_scan_record: "광고 레코드 없음", missing_name: "센서 이름 없음", unknown_name: "지원하지 않는 이름",
+  missing_181a: "0x181A Service Data 없음", invalid_length: "패킷 길이 불일치",
+  invalid_payload: "패킷 파싱 실패", legacy_post_only: "기존 공용 POST 전용",
+};
+const CLOSE_STAGE = {
+  measurements: "측정값 전송", mission_lookup: "미션 조회", reward: "보상 처리", session_close: "세션 종료",
+};
+
+function renderCloseProgress(progress, closing) {
+  const line = $("closeProgress");
+  line.hidden = !progress || (!closing && !progress.error);
+  const retry = progress?.retryInSeconds ? ` · ${progress.retryInSeconds}초 후 자동 재시도` : "";
+  line.textContent = progress
+    ? `${CLOSE_STAGE[progress.stage]} · ${progress.error || "처리 중"}${retry}` : "";
+}
+
+function renderDebug() {
+  if (!$("collectionDebug").open) return;
+  const { ble, sensors, batches = [] } = latestReport || {};
+  const failures = Object.entries(ble?.failures || {});
+  const failureCount = failures.reduce((sum, [, count]) => sum + count, 0);
+  const registrations = sensors ? new Map(sensors.map(sensor => [sensor.sensorId, sensor.enabled])) : null;
+  const lines = [
+    `BLE 광고 수신 ${ble?.received ?? 0}건 · 파싱 성공 ${ble?.parsed ?? 0}건 · 실패 ${failureCount}건`,
+    ...failures.map(([reason, count]) => `  ${BLE_FAILURE[reason] || reason} · ${count}건`),
+    "",
+    "최근 센서 광고 · 등록 센서 일치 여부",
+  ];
+  for (const row of ble?.recent || []) {
+    const registration = !row.sensorId ? "식별 불가" : !registrations ? "등록 목록 조회 전"
+      : !registrations.has(row.sensorId) ? "미등록" : registrations.get(row.sensorId) ? "등록·활성" : "등록·비활성";
+    const service = Object.entries(row.serviceData)
+      .map(([uuid, length]) => `${uuid} · ${length}바이트`).join(", ");
+    lines.push(`${row.name || "이름 없음"}${row.sensorId && row.sensorId !== row.name ? ` → ${row.sensorId}` : ""} · ${registration}`);
+    lines.push(`  ${service || "Service Data 없음"} · ${row.failure ? BLE_FAILURE[row.failure] || row.failure : "파싱 성공"}`);
+  }
+  if (!ble?.recent?.length) lines.push("표시할 센서 광고가 없어요");
+  lines.push("", "API-03 최근 전송");
+  for (const batch of batches.slice(0, 5)) {
+    lines.push(`${batch.batchId.slice(0, 8)} · ${BATCH_STATUS[batch.status]} · 승인 ${batch.accepted ?? "—"} / 거부 ${batch.rejected ?? "—"}`);
+    if (batch.detail) lines.push(`  ${batch.detail}`);
+  }
+  if (!batches.length) lines.push("생성된 측정값 배치가 없어요");
+  $("debugOutput").textContent = lines.join("\n");
+}
+
+function renderCollectionReport(report) {
+  latestReport = report;
+  renderCollection(collectionState);
+  renderDebug();
+  const sensors = report && report.sensors;
+  const failed = !!(report && report.sensorLookupFailed);
+  $("registeredStatus").textContent = failed && sensors ? "갱신에 실패해 마지막으로 확인한 목록을 표시해요"
+    : sensors ? `총 ${sensors.length}개 · 수집 가능 ${sensors.filter(sensor => sensor.enabled).length}개` : "";
+  $("btnReloadSensors").hidden = !failed;
+  $("registeredSensors").innerHTML = sensors?.length
+    ? sensors.map(sensor => `<li><span class="name">${escapeHtml(sensor.sensorId)}</span><span class="tag ${sensor.enabled ? "ok" : "new"}">${sensor.enabled ? "수집 가능" : "수집 불가"}</span></li>`).join("")
+    : `<li class="empty">${failed ? "등록 센서 목록을 불러오지 못했어요"
+      : sensors ? "등록된 센서가 없어요"
+      : NATIVE ? "등록 센서 목록을 불러오는 중이에요" : "앱에서 등록 센서 목록을 확인할 수 있어요"}</li>`;
+
+  const batches = (report && report.batches) || [];
+  $("batchResults").innerHTML = batches.length ? batches.map(batch => {
+    const status = {
+      sent: batch.rejected > 0 ? "일부 거부" : "전송 완료",
+      retry: "재전송 대기",
+      rejected: "전체 거부",
+      failed: "전송 실패",
+    }[batch.status];
+    const id = escapeHtml(batch.batchId);
+    const counts = `승인 ${batch.accepted ?? "—"} · 거부 ${batch.rejected ?? "—"}`;
+    return `<li><span><span class="name" title="${id}">${escapeHtml(batch.batchId.slice(0, 8))}</span><span class="tag ${batch.status === "sent" && !batch.rejected ? "ok" : "new"}">${status}</span></span><span class="meta">${counts}</span></li>`;
+  }).join("") : '<li class="empty">아직 전송 결과가 없어요</li>';
+}
+
 let toastTimer;
 function toast(msg) {
   const t = $("toast"); t.textContent = msg; t.classList.add("show");
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 1800);
 }
 
+let missionRequest = 0;
 async function refreshMission() {
-  try { renderMission(await request("/mission/current")); }
-  catch (e) {
+  const version = ++missionRequest;
+  try {
+    const latest = await request("/mission/current");
+    if (version === missionRequest) renderMission(latest);
+  } catch (e) {
+    if (version !== missionRequest) return;
     if (e.status === 404) renderMission(null);
     else toast("서버에 연결할 수 없어요");
   }
 }
 
 /* ================= 앱(Kotlin) → 화면 콜백 (이름 바꾸지 마세요) ================= */
-window.onCollectionState = json => renderCollection(parse(json));
+window.onCollectionState = json => {
+  renderCollection(parse(json));
+  if (!collecting) refreshMission();
+};
+window.onCollectionReport = json => renderCollectionReport(parse(json));
+window.setNotice = toast;
 window.onSensorReading = json => {
   const r = parse(json);
   if (!r || !r.sensorId) return;
@@ -314,11 +459,7 @@ window.onVisitState = json => {
   $("gpsChip").textContent = g.text;
   $("gpsChip").className = g.cls;
 };
-window.onMissionCompleted = async () => {
-  await refreshMission();
-  toast("미션 완료! 🎉");
-  setTimeout(goMission, 900);
-};
+window.onMissionCompleted = refreshMission;
 
 /* ================= 버튼 ================= */
 function goMission() {
@@ -326,15 +467,23 @@ function goMission() {
 }
 $("btnToggle").onclick = () => {
   if (!NATIVE && !MOCK) return toast("수집은 앱에서만 할 수 있어요");
-  native(collecting ? "stopCollection" : "startCollection");
-  if (collecting) setTimeout(refreshMission, 800);   // 종료 후 서버 최종 상태 다시 확인
+  const close = sessionCloseState();
+  if (close !== "closing") native(collecting || close === "retry" ? "stopCollection" : "startCollection");
 };
+$("btnReloadSensors").onclick = () => {
+  $("btnReloadSensors").hidden = true;
+  $("registeredStatus").textContent = "등록 센서 목록을 다시 불러오는 중이에요";
+  callNative("refreshRegisteredSensors");
+};
+$("collectionDebug").addEventListener("toggle", renderDebug);
 $("btnResult").onclick = goMission;
 $("btnHome").onclick = () => { if (NATIVE) callNative("finishScreen"); else location.href = "home.html" + (MOCK ? "?mock" : ""); };
 if ($("btnBack")) $("btnBack").onclick = () => callNative("finishScreen") ?? history.back();
 /* ================= 시작 ================= */
 renderCollection(parse(callNative("getCollectionState")) || { state: "idle", error: null });   // 화면 전환 뒤 복원
 renderMission(null);
+renderCollectionReport(parse(callNative("getCollectionReport")));
+callNative("refreshRegisteredSensors");
 refreshMission();
 setInterval(() => { if (collecting) refreshMission(); }, CONFIG.MISSION_POLL_MS);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshMission(); });
