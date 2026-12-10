@@ -1,5 +1,7 @@
 package com.example.blescanner.bridge
 
+import com.example.blescanner.collection.BleDeviceDiagnostic
+import com.example.blescanner.collection.BleDiagnosticCounts
 import com.example.blescanner.collection.CollectionReport
 import com.example.blescanner.location.VisitStatus
 import org.json.JSONArray
@@ -107,19 +109,12 @@ object JsCallbacks {
                 .put("rejected", it.rejected ?: JSONObject.NULL)
                 .put("detail", it.detail ?: JSONObject.NULL)
         }
-        val ble = report.ble?.let { diagnostics ->
-            val recent = diagnostics.recent.map {
-                JSONObject()
-                    .put("name", it.name ?: JSONObject.NULL)
-                    .put("sensorId", it.sensorId ?: JSONObject.NULL)
-                    .put("serviceData", JSONObject(it.serviceData))
-                    .put("failure", it.failure ?: JSONObject.NULL)
-            }
+        val ble = report.ble?.let {
             JSONObject()
-                .put("received", diagnostics.received)
-                .put("parsed", diagnostics.parsed)
-                .put("failures", JSONObject(diagnostics.failures))
-                .put("recent", JSONArray(recent))
+                .put("all", bleCountsJson(it.all))
+                .put("campus", bleCountsJson(it.campus))
+                .put("campusDevices", JSONArray(it.campusDevices.map(::bleDeviceJson)))
+                .put("otherDevices", JSONArray(it.otherDevices.map(::bleDeviceJson)))
         }
         val close = report.close?.let {
             JSONObject()
@@ -134,6 +129,37 @@ object JsCallbacks {
             .put("ble", ble ?: JSONObject.NULL)
             .put("close", close ?: JSONObject.NULL)
             .toString()
+    }
+
+    private fun bleCountsJson(counts: BleDiagnosticCounts): JSONObject = JSONObject()
+        .put("received", counts.received)
+        .put("parsed", counts.parsed)
+        .put("advertises181a", counts.advertises181a)
+        .put("has181aData", counts.has181aData)
+        .put("failures", JSONObject(counts.failures))
+
+    private fun bleDeviceJson(device: BleDeviceDiagnostic): JSONObject {
+        val sample = device.sample
+        val details = device.details
+        val serviceData = details.serviceData.map {
+            JSONObject().put("uuid", it.uuid).put("length", it.length).put("sampleHex", it.sampleHex)
+        }
+        return JSONObject()
+            .put("macAddress", sample.macAddress ?: JSONObject.NULL)
+            .put("localName", sample.localName ?: JSONObject.NULL)
+            .put("cachedName", details.cachedName.name ?: JSONObject.NULL)
+            .put("cachedNameStatus", details.cachedName.status)
+            .put("parsingName", sample.parsingName ?: JSONObject.NULL)
+            .put("sensorId", sample.sensorId ?: JSONObject.NULL)
+            .put("rssi", device.lastRssi)
+            .put("lastSeenMillis", device.lastSeenMillis)
+            .put("sampledAtMillis", sample.receivedAtMillis)
+            .put("received", device.received)
+            .put("serviceUuids", JSONArray(details.serviceUuids))
+            .put("serviceData", JSONArray(serviceData))
+            .put("advertises181a", sample.advertises181a)
+            .put("serviceData181aLength", sample.serviceData181aLength ?: JSONObject.NULL)
+            .put("failure", sample.failure ?: JSONObject.NULL)
     }
 
     // ---- WebView.evaluateJavascript 에 넘길 스크립트 ----

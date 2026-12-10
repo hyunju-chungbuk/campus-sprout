@@ -20,7 +20,7 @@ interface SensorScanner {
     var onReading: ((SensorReading) -> Unit)?
     var onScanFailed: (() -> Unit)?
     val isScanning: Boolean
-    fun setDiagnosticListener(listener: ((BleAdvertisementDiagnostic) -> Unit)?) {}
+    fun setDiagnosticListener(listener: ((BleAdvertisementDiagnostic, () -> BleAdvertisementDetails) -> Unit)?) {}
     fun startScan(): Boolean
     fun stopScan()
 }
@@ -98,11 +98,9 @@ class CollectionController(
     private var active = false
     private var serverError = false
     private var sensorSeen = false
-    private var advertisements = 0
-    private var parsedAdvertisements = 0
-    private val parseFailures = linkedMapOf<String, Int>()
-    private val recentAdvertisements = linkedSetOf<BleAdvertisementDiagnostic>()
+    private var bleHistory = BleDiagnosticHistory()
     private var blePublishQueued = false
+    private var bleDiagnosticsVisible = false
     private val blePublish = Runnable { publishBleDiagnostics() }
 
     private val visitTick = object : Runnable {
@@ -182,10 +180,7 @@ class CollectionController(
         sensorSeen = false
         serverError = false
         lastVisit = null
-        advertisements = 0
-        parsedAdvertisements = 0
-        parseFailures.clear()
-        recentAdvertisements.clear()
+        bleHistory = BleDiagnosticHistory()
         active = true
         // 스캐너가 광고를 전달하기 전에 위치 세션의 시계를 먼저 시작한다.
         visits.start()
@@ -206,6 +201,12 @@ class CollectionController(
 
     fun refreshRegisteredSensors() {
         backend?.refreshRegisteredSensors(backendListener)
+    }
+
+    fun setBleDiagnosticsVisible(visible: Boolean) {
+        if (visible == bleDiagnosticsVisible) return
+        bleDiagnosticsVisible = visible
+        if (visible) run(JsCallbacks.collectionReportScript(report))
     }
 
     /** 사용자 정지: 로컬 스캔은 바로 끝나고, 백엔드는 백그라운드에서 flush → 완료 요청 → 세션 종료를 한다. */
@@ -248,21 +249,12 @@ class CollectionController(
         backend?.record(reading)
     }
 
-    private fun onBleAdvertisement(advertisement: BleAdvertisementDiagnostic) {
+    private fun onBleAdvertisement(
+        advertisement: BleAdvertisementDiagnostic,
+        details: () -> BleAdvertisementDetails
+    ) {
         if (!active) return
-        advertisements++
-        val failure = advertisement.failure
-        if (failure == null) parsedAdvertisements++
-        else parseFailures[failure] = (parseFailures[failure] ?: 0) + 1
-
-        val name = advertisement.name
-        if (advertisement.sensorId != null || advertisement.serviceData.isNotEmpty() ||
-            name?.startsWith("sensor", ignoreCase = true) == true || name?.startsWith("opensrc", ignoreCase = true) == true
-        ) {
-            recentAdvertisements.remove(advertisement)
-            recentAdvertisements.add(advertisement)
-            if (recentAdvertisements.size > 12) recentAdvertisements.remove(recentAdvertisements.first())
-        }
+        bleHistory.record(advertisement, details)
         if (!blePublishQueued) {
             blePublishQueued = true
             scheduler.postDelayed(1_000L, blePublish)
@@ -271,9 +263,8 @@ class CollectionController(
 
     private fun publishBleDiagnostics() {
         blePublishQueued = false
-        publishReport(report.copy(ble = BleDiagnostics(
-            advertisements, parsedAdvertisements, parseFailures.toMap(), recentAdvertisements.toList().asReversed()
-        )))
+        val updated = report.copy(ble = bleHistory.snapshot())
+        if (bleDiagnosticsVisible) publishReport(updated) else report = updated
     }
 
     fun onVisitStatus(status: VisitStatus) {
@@ -332,7 +323,8 @@ class CollectionController(
 
     private fun publishReport(newReport: CollectionReport) {
         report = newReport
-        run(JsCallbacks.collectionReportScript(newReport))
+        val visibleReport = if (bleDiagnosticsVisible) newReport else newReport.copy(ble = null)
+        run(JsCallbacks.collectionReportScript(visibleReport))
     }
 
     private fun run(script: String) {
