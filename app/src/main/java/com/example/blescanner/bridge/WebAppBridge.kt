@@ -57,7 +57,12 @@ class WebAppBridge(
     fun getSessionCloseState(): String = controller.sessionCloseState.wire
 
     @JavascriptInterface
-    fun getCollectionReport(): String = JsCallbacks.collectionReportJson(controller.report)
+    fun getCollectionReport(): String = JsCallbacks.collectionReportJson(controller.report.copy(ble = null))
+
+    @JavascriptInterface
+    fun setBleDiagnosticsVisible(visible: Boolean) {
+        main.post { controller.setBleDiagnosticsVisible(visible) }
+    }
 
     @JavascriptInterface
     fun refreshRegisteredSensors() {

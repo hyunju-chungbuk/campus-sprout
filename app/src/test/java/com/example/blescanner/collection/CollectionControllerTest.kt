@@ -93,26 +93,52 @@ class CollectionControllerTest {
         assertEquals(sensors, c.report.sensors)
     }
 
-    @Test fun diagnosticsAreAggregatedAcrossAdvertisementsAndAvailableAfterStopping() {
+    @Test fun diagnosticsAreThrottledAndCanBeOpenedAfterStopping() {
         val c = newController()
         c.start()
-        val parsed = BleAdvertisementDiagnostic("sensor 1", "sensor 01", mapOf("uuid" to 8), null)
-        val rejected = parsed.copy(serviceData = mapOf("uuid" to 7), failure = "invalid_length")
-        scanner.diagnostic?.invoke(parsed)
-        scanner.diagnostic?.invoke(rejected)
-        scanner.diagnostic?.invoke(rejected)
+        val parsed = BleAdvertisementDiagnostic(
+            "AA:BB:CC:DD:EE:01", " ", "sensor 1", "sensor 01", -75, 1_000, 0, false, 8, null
+        )
+        val rejected = parsed.copy(
+            localName = null, parsingName = null, sensorId = null, rssi = -65,
+            receivedAtMillis = 2_000, elapsedMillis = 1_000, serviceData181aLength = 7, failure = "missing_name"
+        )
+        val detail = BleAdvertisementDetails(
+            BleCachedName("sensor 1", "available"), emptyList(),
+            listOf(BleServiceDataSample("181a", 7, "01 02"))
+        )
+        val reportsBefore = scripts.count { "onCollectionReport" in it }
+        scanner.diagnostic?.invoke(parsed) { detail }
+        scanner.diagnostic?.invoke(rejected) { detail }
+        scanner.diagnostic?.invoke(rejected) { detail }
         assertEquals(null, c.report.ble)
-        scheduler.advance(1_000)
+        scheduler.advance(999)
+        assertEquals(null, c.report.ble)
+        scheduler.advance(1)
 
         val ble = checkNotNull(c.report.ble)
-        assertEquals(3, ble.received)
-        assertEquals(1, ble.parsed)
-        assertEquals(mapOf("invalid_length" to 2), ble.failures)
-        assertEquals(listOf(rejected, parsed), ble.recent)
+        assertEquals(3L, ble.all.received)
+        assertEquals(1L, ble.all.parsed)
+        assertEquals(3L, ble.campus.has181aData)
+        assertEquals(mapOf("missing_name" to 2L), ble.campus.failures)
+        assertEquals(3L, ble.campusDevices.single().received)
+        assertEquals(reportsBefore, scripts.count { "onCollectionReport" in it })
+
+        c.setBleDiagnosticsVisible(true)
+        val reportCall = argumentsOf("onCollectionReport").last()
+        val reportJson = JSONObject("{\"value\":$reportCall}").getString("value")
+        val json = JSONObject(reportJson).getJSONObject("ble")
+        val row = json.getJSONArray("campusDevices").getJSONObject(0)
+        assertEquals(3, json.getJSONObject("all").getInt("received"))
+        assertEquals(7, row.getInt("serviceData181aLength"))
+        assertEquals("01 02", row.getJSONArray("serviceData").getJSONObject(0).getString("sampleHex"))
+        assertEquals("AA:BB:CC:DD:EE:01", row.getString("macAddress"))
+        assertEquals(-65, row.getInt("rssi"))
+        assertEquals(2_000, row.getInt("lastSeenMillis"))
+
+        c.setBleDiagnosticsVisible(false)
         c.stop()
-        val json = JSONObject(JsCallbacks.collectionReportJson(c.report)).getJSONObject("ble")
-        assertEquals(3, json.getInt("received"))
-        assertEquals(7, json.getJSONArray("recent").getJSONObject(0).getJSONObject("serviceData").getInt("uuid"))
+        assertEquals(ble, c.report.ble)
         c.start()
         assertEquals(null, c.report.ble)
     }
@@ -265,8 +291,10 @@ class CollectionControllerTest {
         override var onScanFailed: (() -> Unit)? = null
         override var isScanning = false
         var failStart = false
-        var diagnostic: ((BleAdvertisementDiagnostic) -> Unit)? = null
-        override fun setDiagnosticListener(listener: ((BleAdvertisementDiagnostic) -> Unit)?) { diagnostic = listener }
+        var diagnostic: ((BleAdvertisementDiagnostic, () -> BleAdvertisementDetails) -> Unit)? = null
+        override fun setDiagnosticListener(listener: ((BleAdvertisementDiagnostic, () -> BleAdvertisementDetails) -> Unit)?) {
+            diagnostic = listener
+        }
         override fun startScan(): Boolean {
             if (failStart) return false
             isScanning = true

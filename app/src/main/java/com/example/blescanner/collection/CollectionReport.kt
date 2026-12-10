@@ -14,20 +14,6 @@ data class BatchDelivery(
     val detail: String? = null
 )
 
-data class BleAdvertisementDiagnostic(
-    val name: String?,
-    val sensorId: String?,
-    val serviceData: Map<String, Int>,
-    val failure: String?
-)
-
-data class BleDiagnostics(
-    val received: Int,
-    val parsed: Int,
-    val failures: Map<String, Int>,
-    val recent: List<BleAdvertisementDiagnostic>
-)
-
 enum class CloseStage(val wire: String) {
     MEASUREMENTS("measurements"), MISSION_LOOKUP("mission_lookup"), REWARD("reward"), SESSION_CLOSE("session_close")
 }
