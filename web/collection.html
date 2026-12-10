@@ -23,12 +23,16 @@
   #app {
     position: relative; width: 100%; max-width: 430px; min-height: 100%;
     margin: 0 auto; background: var(--bg);
-    padding: calc(14px + env(safe-area-inset-top, 0px)) 16px calc(24px + env(safe-area-inset-bottom, 0px));
+    --gutter: clamp(9px, 4vw, 16px);
+    padding: calc(14px + env(safe-area-inset-top, 0px))
+      max(var(--gutter), env(safe-area-inset-right, 0px))
+      calc(24px + env(safe-area-inset-bottom, 0px))
+      max(var(--gutter), env(safe-area-inset-left, 0px));
   }
 
   /* ---------- 상단 ---------- */
   .top { display: flex; align-items: center; gap: 6px; margin-bottom: 14px; }
-  .back-btn { width: 36px; height: 36px; border: 0; background: none; color: var(--green-d); }
+  .back-btn { width: 44px; height: 44px; flex: none; border: 0; background: none; color: var(--green-d); }
   .back-btn svg { width: 26px; height: 26px; }
   .top h1 { font-size: 19px; font-weight: 800; }
 
@@ -49,7 +53,8 @@
   #errorBox[hidden] { display: none; }
 
   /* ---------- 미션 진행도 ---------- */
-  .progress-head { display: flex; justify-content: space-between; align-items: baseline; }
+  .progress-head { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+  #progressText { white-space: nowrap; }
   #progressText { font-size: 24px; font-weight: 800; color: var(--green-d); }
   #progressSub { font-size: 12.5px; color: var(--sub); }
   .slots { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-top: 12px; }
@@ -63,6 +68,7 @@
   .list { list-style: none; }
   .list li {
     display: flex; justify-content: space-between; align-items: center;
+    gap: 8px; flex-wrap: wrap; overflow-wrap: anywhere;
     padding: 10px 2px; border-top: 1px solid var(--line); font-size: 14px;
   }
   .list li:first-child { border-top: 0; }
@@ -91,7 +97,7 @@
   .btn:disabled { background: #C3C9B6; color: #fff; border-color: #C3C9B6; box-shadow: none; }
 
   #btnHome + .card { margin-top: 12px; }
-  #registeredSensors, #batchResults { max-height: 225px; overflow-y: auto; }
+  #registeredSensors, #batchResults { max-height: clamp(110px, 35vh, 225px); overflow-y: auto; }
   .report-status { margin: 0 0 8px; font-size: 13px; color: var(--sub); }
   #closeProgress { margin-top: 8px; overflow-wrap: anywhere; }
   #collectionDebug summary { color: var(--green-d); font-weight: 700; cursor: pointer; }
@@ -99,7 +105,7 @@
 
   /* ---------- 토스트 ---------- */
   #toast {
-    position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 30;
+    position: fixed; left: 50%; bottom: calc(clamp(22px, 15vh, 120px) + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 30;
     max-width: 80%; padding: 10px 16px; border-radius: 14px; background: rgba(30,30,30,.88);
     color: #fff; font-size: 13px; text-align: center; opacity: 0; pointer-events: none; transition: opacity .25s;
   }
@@ -182,6 +188,7 @@
   <div id="toast" class="">서버에 연결할 수 없어요</div>
 </div>
 
+<script src="game-mock.js"></script>
 <script>
 /* ================= 설정 (home.html과 같은 규칙) ================= */
 const CONFIG = {
@@ -190,7 +197,7 @@ const CONFIG = {
 };
 
 const NATIVE = window.Android || null;
-const MOCK = !NATIVE && location.search.includes("mock");
+const MOCK = !!window.gameMock;
 const callNative = (fn, ...a) => (NATIVE && typeof NATIVE[fn] === "function") ? NATIVE[fn](...a) : null;
 const $ = id => document.getElementById(id);
 
@@ -216,44 +223,37 @@ async function api(path, method = "GET", body = null) {
   return json.data;
 }
 
-/* ================= 브라우저 테스트용 가짜 데이터 (?mock) ================= */
-const mock = { collecting: false, completed: false, sensorIds: ["sensor 18", "sensor 19"], timer: null };
-const MOCK_POOL = ["sensor 07", "sensor 21", "sensor 03", "sensor 18", "sensor 30"];
-async function mockApi(path) {
-  if (path === "/mission/current") {
-    const ids = mock.completed ? mock.sensorIds.slice(0, 5) : mock.sensorIds.slice();
-    return { missionId: "m001", sensorIds: ids, distinctCount: ids.length, goal: 5,
-             state: mock.completed ? "completed" : "collecting", averageDistanceMeters: mock.completed ? 85.0 : null,
-             reward: mock.completed ? { grade: "advanced", quantity: 1 } : null };
-  }
-  if (path === "/sensors") return { sensors: [] };
-}
-const mockNative = {
-  startCollection() {
-    mock.collecting = true;
-    onCollectionState({ state: "collecting", error: null });
-    onVisitState({ status: "ok" });
-    mock.timer = setInterval(() => {
-      const id = MOCK_POOL[Math.floor(Math.random() * MOCK_POOL.length)];
-      onSensorReading({ sensorId: id, temperatureC: +(20 + Math.random() * 8).toFixed(1),
-                        co2Ppm: Math.round(600 + Math.random() * 900), rssi: -50 - Math.round(Math.random() * 40) });
-      if (!mock.sensorIds.includes(id)) {
-        mock.sensorIds.push(id);
-        refreshMission();
-      }
+const mockNative = (() => {
+  let timer;
+  let index = 0;
+  function resume() {
+    clearInterval(timer);
+    timer = setInterval(() => {
+      const pool = window.gameMock.sensors;
+      const id = pool[index++ % pool.length];
+      onSensorReading({ sensorId: id, temperatureC: 22, co2Ppm: 720, rssi: -65 });
+      if (window.gameMock.addSensor(id)) refreshMission();
     }, 1500);
-  },
-  stopCollection() {
-    clearInterval(mock.timer);
-    mock.collecting = false;
-    const justCompleted = !mock.completed && mock.sensorIds.length >= 5;
-    if (justCompleted) mock.completed = true;
-    onCollectionState({ state: "idle", error: null });
-    if (justCompleted) onMissionCompleted();
-  },
-};
-const request = p => MOCK ? mockApi(p) : api(p);
-const native = (fn, ...a) => MOCK ? (mockNative[fn] ? mockNative[fn](...a) : null) : callNative(fn, ...a);
+  }
+  return {
+    resume,
+    startCollection() {
+      window.gameMock.startCollection();
+      onCollectionState({ state: "collecting", error: null });
+      onVisitState({ status: "ok" });
+      refreshMission();
+      resume();
+    },
+    stopCollection() {
+      clearInterval(timer);
+      const completed = window.gameMock.stopCollection();
+      onCollectionState({ state: "idle", error: null });
+      if (completed) onMissionCompleted();
+    },
+  };
+})();
+const request = p => MOCK ? window.gameMock.api(p) : api(p);
+const native = (fn, ...a) => MOCK ? mockNative[fn]?.(...a) : callNative(fn, ...a);
 
 /* ================= 화면 상태 ================= */
 let collecting = false;
@@ -427,16 +427,28 @@ function toast(msg) {
   clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove("show"), 1800);
 }
 
-let missionRequest = 0;
-async function refreshMission() {
-  const version = ++missionRequest;
+let missionInFlight = false;
+let missionRefreshPending = false;
+let lastMissionRequest = -Infinity;
+async function refreshMission(force = false) {
+  if (missionInFlight) {
+    missionRefreshPending ||= force;
+    return;
+  }
+  if (!force && performance.now() - lastMissionRequest < 500) return;
+  missionInFlight = true;
+  lastMissionRequest = performance.now();
   try {
-    const latest = await request("/mission/current");
-    if (version === missionRequest) renderMission(latest);
-  } catch (e) {
-    if (version !== missionRequest) return;
-    if (e.status === 404) renderMission(null);
+    renderMission(await request("/mission/current"));
+  } catch (error) {
+    if (error.status === 404) renderMission(null);
     else toast("서버에 연결할 수 없어요");
+  } finally {
+    missionInFlight = false;
+    if (missionRefreshPending) {
+      missionRefreshPending = false;
+      refreshMission(true);
+    }
   }
 }
 
@@ -459,7 +471,7 @@ window.onVisitState = json => {
   $("gpsChip").textContent = g.text;
   $("gpsChip").className = g.cls;
 };
-window.onMissionCompleted = refreshMission;
+window.onMissionCompleted = () => refreshMission(true);
 
 /* ================= 버튼 ================= */
 function goMission() {
@@ -477,12 +489,23 @@ $("btnReloadSensors").onclick = () => {
 };
 $("collectionDebug").addEventListener("toggle", renderDebug);
 $("btnResult").onclick = goMission;
-$("btnHome").onclick = () => { if (NATIVE) callNative("finishScreen"); else location.href = "home.html" + (MOCK ? "?mock" : ""); };
-if ($("btnBack")) $("btnBack").onclick = () => callNative("finishScreen") ?? history.back();
+$("btnHome").onclick = () => {
+  if (NATIVE) callNative("openHome");
+  else location.href = "home.html" + (MOCK ? "?mock" : "");
+};
+$("btnBack").onclick = () => {
+  if (NATIVE) callNative("finishScreen");
+  else if (document.referrer.startsWith(location.origin + "/")) history.back();
+  else $("btnHome").onclick();
+};
 /* ================= 시작 ================= */
-renderCollection(parse(callNative("getCollectionState")) || { state: "idle", error: null });   // 화면 전환 뒤 복원
+renderCollection(parse(callNative("getCollectionState")) ||
+  { state: MOCK && window.gameMock.isCollecting() ? "collecting" : "idle", error: null });
+if (MOCK && collecting) mockNative.resume();
 renderMission(null);
-renderCollectionReport(parse(callNative("getCollectionReport")));
+renderCollectionReport(MOCK ? {
+  sensors: window.gameMock.sensors.map(sensorId => ({ sensorId, enabled: true }))
+} : parse(callNative("getCollectionReport")));
 callNative("refreshRegisteredSensors");
 refreshMission();
 setInterval(() => { if (collecting) refreshMission(); }, CONFIG.MISSION_POLL_MS);

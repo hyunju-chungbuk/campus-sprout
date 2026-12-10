@@ -23,10 +23,14 @@
   #app {
     position: relative; width: 100%; max-width: 430px; min-height: 100%;
     margin: 0 auto; background: var(--bg);
-    padding: calc(14px + env(safe-area-inset-top, 0px)) 16px calc(24px + env(safe-area-inset-bottom, 0px));
+    --gutter: clamp(9px, 4vw, 16px);
+    padding: calc(14px + env(safe-area-inset-top, 0px))
+      max(var(--gutter), env(safe-area-inset-right, 0px))
+      calc(24px + env(safe-area-inset-bottom, 0px))
+      max(var(--gutter), env(safe-area-inset-left, 0px));
   }
   .top { display: flex; align-items: center; gap: 6px; margin-bottom: 10px; }
-  .back-btn { width: 36px; height: 36px; border: 0; background: none; color: var(--green-d); }
+  .back-btn { width: 44px; height: 44px; flex: none; border: 0; background: none; color: var(--green-d); }
   .back-btn svg { width: 26px; height: 26px; }
   .top h1 { font-size: 19px; font-weight: 800; }
 
@@ -39,7 +43,7 @@
   .card { background: var(--card); border-radius: 18px; padding: 16px; margin-bottom: 12px; box-shadow: 0 2px 6px rgba(60, 80, 30, .08); }
   .card h2 { font-size: 13px; color: var(--sub); font-weight: 700; margin-bottom: 8px; }
   .row { display: flex; gap: 12px; }
-  .row .card { flex: 1; margin-bottom: 12px; }
+  .row .card { flex: 1; min-width: 0; overflow-wrap: anywhere; margin-bottom: 12px; }
   .value { font-size: 22px; font-weight: 800; color: var(--green-d); }
   .value small { font-size: 13px; font-weight: 700; color: var(--sub); margin-left: 2px; }
 
@@ -61,7 +65,7 @@
   .list li:first-child { border-top: 0; }
   .list li::before {
     counter-increment: n; content: counter(n);
-    width: 24px; height: 24px; border-radius: 50%; background: var(--green); color: #fff;
+    width: 24px; height: 24px; flex: none; border-radius: 50%; background: var(--green); color: #fff;
     font-size: 12px; display: flex; align-items: center; justify-content: center;
   }
   .empty { font-size: 13px; color: var(--sub); }
@@ -77,7 +81,7 @@
   .btn:disabled { background: #C3C9B6; color: #fff; box-shadow: none; }
 
   #toast {
-    position: fixed; left: 50%; bottom: 120px; transform: translateX(-50%); z-index: 30;
+    position: fixed; left: 50%; bottom: calc(clamp(22px, 15vh, 120px) + env(safe-area-inset-bottom, 0px)); transform: translateX(-50%); z-index: 30;
     max-width: 80%; padding: 10px 16px; border-radius: 14px; background: rgba(30,30,30,.88);
     color: #fff; font-size: 13px; text-align: center; opacity: 0; pointer-events: none; transition: opacity .25s;
   }
@@ -139,11 +143,12 @@
   <div id="toast" class="">서버에 연결할 수 없어요</div>
 </div>
 
+<script src="game-mock.js"></script>
 <script>
 const CONFIG = { BASE_URL: "http://10.0.2.2:5000/api/v1" };
 
 const NATIVE = window.Android || null;
-const MOCK = !NATIVE && location.search.includes("mock");
+const MOCK = !!window.gameMock;
 const callNative = (fn, ...a) => (NATIVE && typeof NATIVE[fn] === "function") ? NATIVE[fn](...a) : null;
 const $ = id => document.getElementById(id);
 
@@ -169,18 +174,7 @@ async function api(path, method = "GET", body = null) {
   return json.data;
 }
 
-/* 브라우저 테스트용 가짜 데이터 (?mock) — API 명세서 6장 예시와 같은 값 */
-let mockMission = { missionId: "m001", sensorIds: ["sensor 01", "sensor 02", "sensor 03", "sensor 04", "sensor 05"],
-  distinctCount: 5, goal: 5, state: "completed", averageDistanceMeters: 85.0, reward: { grade: "advanced", quantity: 1 } };
-async function mockApi(path, method) {
-  if (path === "/mission/current") return JSON.parse(JSON.stringify(mockMission));
-  if (path === "/mission/next" && method === "POST") {
-    if (mockMission.state !== "completed") { const e = new Error("이전 미션 미완료"); e.status = 409; throw e; }
-    mockMission = { missionId: "m002", sensorIds: [], distinctCount: 0, goal: 5, state: "collecting", averageDistanceMeters: null, reward: null };
-    return { missionId: "m002", distinctCount: 0, goal: 5, state: "collecting" };
-  }
-}
-const request = (p, m, b) => MOCK ? mockApi(p, m, b) : api(p, m, b);
+const request = (p, m, b) => MOCK ? window.gameMock.api(p, m, b) : api(p, m, b);
 
 const GRADE = {
   basic:    { name: "일반 영양제",   plus: 10, rule: "평균 거리 50m 미만" },
@@ -192,7 +186,8 @@ const escapeHtml = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<":
 let mission = null;
 
 function sessionCloseState() {
-  return NATIVE ? callNative("getSessionCloseState") : "closed";
+  return NATIVE ? callNative("getSessionCloseState")
+    : MOCK && window.gameMock.isCollecting() ? "open" : "closed";
 }
 
 function render(m) {
@@ -249,7 +244,17 @@ function toast(msg) {
 }
 
 let missionRequest = 0;
-async function refresh() {
+let missionInFlight = false;
+let missionRefreshPending = false;
+let lastMissionRequest = -Infinity;
+async function refresh(force = false) {
+  if (missionInFlight) {
+    missionRefreshPending ||= force;
+    return;
+  }
+  if (!force && performance.now() - lastMissionRequest < 500) return;
+  missionInFlight = true;
+  lastMissionRequest = performance.now();
   const version = ++missionRequest;
   try {
     const latest = await request("/mission/current");
@@ -257,7 +262,13 @@ async function refresh() {
   } catch (e) {
     if (version !== missionRequest) return;
     if (e.status === 404) render(null);
-    else { render(null); toast("서버에 연결할 수 없어요"); }
+    else toast("서버에 연결할 수 없어요");
+  } finally {
+    missionInFlight = false;
+    if (missionRefreshPending) {
+      missionRefreshPending = false;
+      refresh(true);
+    }
   }
 }
 
@@ -271,13 +282,11 @@ $("btnNext").onclick = async () => {
     ++missionRequest;
     render(next);
     toast(`새 미션을 시작했어요! 0 / ${next.goal}`);
-    setTimeout(() => {
-      if (callNative("openCollection") === null && !NATIVE) location.href = "collection.html" + (MOCK ? "?mock" : "");
-      else refresh();
-    }, 700);
+    if (NATIVE) callNative("openCollection");
+    else location.href = "collection.html" + (MOCK ? "?mock" : "");
   } catch (e) {
     toast(e.status === 409 ? e.message : "다음 미션을 시작하지 못했어요");
-    refresh();
+    refresh(true);
   } finally {
     busy = false;
     render(mission);
@@ -286,11 +295,18 @@ $("btnNext").onclick = async () => {
 $("btnRetryClose").onclick = () => {
   if (sessionCloseState() === "retry") callNative("stopCollection");
 };
-$("btnHome").onclick = () => { if (NATIVE) callNative("finishScreen"); else location.href = "home.html" + (MOCK ? "?mock" : ""); };
-$("btnBack").onclick = $("btnHome").onclick;
+$("btnHome").onclick = () => {
+  if (NATIVE) callNative("openHome");
+  else location.href = "home.html" + (MOCK ? "?mock" : "");
+};
+$("btnBack").onclick = () => {
+  if (NATIVE) callNative("finishScreen");
+  else if (document.referrer.startsWith(location.origin + "/")) history.back();
+  else $("btnHome").onclick();
+};
 
-window.onMissionCompleted = refresh;
-window.onCollectionState = refresh;
+window.onMissionCompleted = () => refresh(true);
+window.onCollectionState = () => { render(mission); refresh(); };
 
 refresh();
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
