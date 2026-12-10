@@ -31,15 +31,18 @@
 
   html, body {
     height: 100%;
+    height: 100dvh;
     background: #1B2017;
     font-family: "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
   }
 
+  /* [수정 1] #app: 실기기 세로 비율에 맞춰 max-width: 100%, height: 100dvh 적용 */
   #app {
     position: relative;
     width: 100%;
-    max-width: 430px;
+    max-width: 100%;
     height: 100%;
+    height: 100dvh;
     margin: 0 auto;
     overflow: hidden;
     background:
@@ -256,57 +259,50 @@
     white-space: nowrap;
   }
 
-  /* 식물 영역 */
-/* 성장도에 따라 식물 크기와 잎·꽃의 표시를 조절 */
-#plantWrap {
-  --grow-scale: 0.68;
-  --extra-leaves: 0;
-  --bloom-scale: 0.35;
-  --bloom-opacity: 0;
-}
+  /* [수정 2] 식물 영역: --grow-scale을 덮어쓰는 중복 규칙 제거 및 일원화 */
+  #plantWrap {
+    --grow-scale: 0.68;
+    --extra-leaves: 0;
+    --bloom-scale: 0.35;
+    --bloom-opacity: 0;
+  }
 
-#plantWrap #plantBody {
-  transform: scale(var(--grow-scale));
-  transition: transform 1.6s ease-out, filter 0.8s ease;
-}
+  #plantWrap #plantBody {
+    transform: scale(var(--grow-scale));
+    transition: transform 1.6s ease-out, filter 0.8s ease;
+  }
 
-#plantWrap.hot #plantBody {
-  transform: scale(var(--grow-scale)) scale(1.03, 0.95);
-}
+  #plantWrap.hot #plantBody {
+    transform: scale(var(--grow-scale)) scale(1.03, 0.95);
+  }
 
-#plantWrap.cold #plantBody {
-  transform: scale(var(--grow-scale)) scale(0.94);
-}
+  #plantWrap.sprout.hot #plantBody {
+    transform: scale(calc(var(--grow-scale) * 0.92)) scaleY(0.92);
+  }
 
-#plantWrap .grown-only {
-  opacity: var(--extra-leaves);
-  transition: opacity 1.5s ease-out, transform 1.6s ease-out;
-}
+  #plantWrap.cold #plantBody {
+    transform: scale(calc(var(--grow-scale) * 0.94));
+    filter: hue-rotate(16deg) saturate(0.86) brightness(1.03);
+  }
 
-/* 꽃 중심을 고정하고 크기만 바꿔, 피는 도중 위치가 밀리지 않게 함 */
-#plantWrap #flower {
-  transform-box: view-box;
-  transform-origin: 0 0;
-  transform: translate(150px, 91px) scale(var(--bloom-scale));
-  opacity: var(--bloom-opacity);
-  transition: transform 1.8s ease-out, opacity 1.4s ease-out;
-}
+  #plantWrap.sprout.cold #plantBody {
+    transform: scale(calc(var(--grow-scale) * 0.86));
+    filter: hue-rotate(16deg) saturate(0.86) brightness(1.03);
+  }
 
+  #plantWrap.no-anim #plantBody,
+  #plantWrap.no-anim .grown-only {
+    transition: none;
+  }
 
-/* 고온 / 저온 반응 */
-.hot #plantBody {
-  transform: scale(var(--grow-scale)) scaleY(0.95) scaleX(1.03);
-}
-.sprout.hot #plantBody {
-  transform: scale(calc(var(--grow-scale) * 0.92)) scaleY(0.92);
-}
-.cold #plantBody {
-  transform: scale(calc(var(--grow-scale) * 0.94));
-  filter: hue-rotate(16deg) saturate(0.86) brightness(1.03);
-}
-.sprout.cold #plantBody {
-  transform: scale(calc(var(--grow-scale) * 0.86));
-}
+  #plantWrap .grown-only {
+    opacity: var(--extra-leaves);
+    transition: opacity 1.5s ease-out, transform 1.6s ease-out;
+  }
+
+  .sprout .grown-only {
+    pointer-events: none;
+  }
 
   /* 상태 효과 아이콘 */
   .fx-hot, .fx-cold {
@@ -340,49 +336,6 @@
     transform-origin: 150px 234px;
     animation: sway 4.5s infinite ease-in-out;
   }
-
-  /* 성장 단계 */
-  .sprout #plantBody { transform: scale(0.64); }
-  .sprout .grown-only { opacity: 0; pointer-events: none; }
-
-  #flower {
-  transform-box: fill-box;
-  transform-origin: center;
-  transform: translate(150px, 64px) scale(0);
-  opacity: 0;
-  transition: transform .75s cubic-bezier(0.34, 1.56, 0.64, 1), opacity .4s ease;
-}
-
-.bloom #flower {
-  transform: translate(150px, 64px) scale(1);
-  opacity: 1;
-}
-
-  /* 고온 / 저온 반응 */
-  .hot #plantBody { transform: scaleY(0.95) scaleX(1.03); }
-  .hot .leaf.L.d1 { transform: rotate(-22deg) translateY(4px); }
-  .hot .leaf.L.d2 { transform: rotate(-28deg) translateY(5px); }
-  .hot .leaf.L.d3 { transform: rotate(-25deg) translateY(4px); }
-  .hot .leaf.R.d1 { transform: rotate(22deg) translateY(4px); }
-  .hot .leaf.R.d2 { transform: rotate(28deg) translateY(5px); }
-  .hot .leaf.R.d3 { transform: rotate(25deg) translateY(4px); }
-  .hot .leaf.top  { transform: rotate(24deg) translateY(4px); }
-  .hot .leaf.back path.blade { fill: #7E9638; }
-  .hot .leaf.front path.blade { fill: #9FB948; }
-  .sprout.hot #plantBody { transform: scale(0.64) scaleY(0.92); }
-
-  .cold #plantBody {
-    transform: scale(0.88);
-    filter: hue-rotate(16deg) saturate(0.86) brightness(1.03);
-  }
-  .cold .leaf.L.d1 { transform: rotate(24deg) scale(0.93); }
-  .cold .leaf.L.d2 { transform: rotate(32deg) scale(0.91); }
-  .cold .leaf.L.d3 { transform: rotate(28deg) scale(0.93); }
-  .cold .leaf.R.d1 { transform: rotate(-24deg) scale(0.93); }
-  .cold .leaf.R.d2 { transform: rotate(-32deg) scale(0.91); }
-  .cold .leaf.R.d3 { transform: rotate(-28deg) scale(0.93); }
-  .cold .leaf.top  { transform: rotate(-18deg) scale(0.9); }
-  .sprout.cold #plantBody { transform: scale(0.56); }
 
   /* 성장도 바 */
   #barWrap {
@@ -503,7 +456,7 @@
   }
   #badge[hidden] { display: none; }
 
-  /* 시트 & 토스트 */
+  /* [수정 3] 시트 & 토스트: 닫힌 상태에서 display: none으로 화면 겹침 차단 */
   #dim {
     position: absolute;
     inset: 0;
@@ -513,6 +466,7 @@
     display: none;
   }
   #sheet, #bookSheet {
+    display: none;
     position: absolute;
     left: 0;
     right: 0;
@@ -526,8 +480,8 @@
     box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.22);
   }
   #app.sheet-open #dim, #app.book-open #dim { display: block; }
-  #app.sheet-open #sheet { transform: none; }
-  #app.book-open #bookSheet { transform: none; }
+  #app.sheet-open #sheet { display: block; transform: none; }
+  #app.book-open #bookSheet { display: block; transform: none; }
 
   #sheet h3, #bookSheet h3 {
     font-size: 16px;
@@ -603,47 +557,48 @@
     box-shadow: 0 6px 16px rgba(0, 0, 0, 0.25);
   }
   #toast.show { opacity: 1; }
+
   /* 화분과 식물 전체를 성장도 바 위에 배치 */
-#app > #plantWrap {
-  position: absolute;
-  top: auto;
-  left: 50%;
-  bottom: 194px;
-  width: min(320px, 100%);
-  height: 340px;
-  transform: translateX(-50%);
-  z-index: 3;
-}
+  #app > #plantWrap {
+    position: absolute;
+    top: auto;
+    left: 50%;
+    bottom: 194px;
+    width: min(320px, 100%);
+    height: 340px;
+    transform: translateX(-50%);
+    z-index: 3;
+  }
 
-#plantWrap #plant {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
+  #plantWrap #plant {
+    display: block;
+    width: 100%;
+    height: 100%;
+  }
 
-/* 줄기 밑동이 흙에 꽂힌 위치를 기준으로 성장하고 흔들리게 함 */
-#plantWrap #plantBody,
-#plantWrap #plantSway {
-  transform-box: view-box;
-  transform-origin: 150px 235px;
-}
-/* 잎이 줄기에 붙는 지점을 기준으로 회전 */
-#plantWrap #leafArt {
-  transform-box: view-box;
-  transform-origin: 0 0;
-  transition: transform 0.8s ease-in-out;
-}
+  /* 줄기 밑동이 흙에 꽂힌 위치를 기준으로 성장하고 흔들리게 함 */
+  #plantWrap #plantBody,
+  #plantWrap #plantSway {
+    transform-box: view-box;
+    transform-origin: 150px 235px;
+  }
 
-/* 고온일 때 잎을 아래로 늘어뜨림 */
-#plantWrap.hot #leafArt {
-  transform: rotate(35deg);
-}
+  /* 잎이 줄기에 붙는 지점을 기준으로 회전 */
+  #plantWrap #leafArt {
+    transform-box: view-box;
+    transform-origin: 0 0;
+    transition: transform 0.8s ease-in-out;
+  }
 
-/* 식물 양옆의 고온 물방울만 숨김 */
-#plantWrap .fx-hot {
-  display: none;
-}
+  /* 고온일 때 잎을 아래로 늘어뜨림 */
+  #plantWrap.hot #leafArt {
+    transform: rotate(35deg);
+  }
 
+  /* 식물 양옆의 고온 물방울만 숨김 */
+  #plantWrap .fx-hot {
+    display: none;
+  }
 </style>
 </head>
 <body>
@@ -684,64 +639,111 @@
       <svg viewBox="0 0 24 24"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5z"/><path d="M5 19.5A1.5 1.5 0 0 0 6.5 21H19v-3"/></svg>
     </button>
     <div class="label">도감</div>
-<!-- 우측 상단: 환경 센서 위젯 -->
-<div class="env-panel" id="envPanel">
-  <div class="env-row" id="chipTemp">
-    <span class="env-icon">🌡️</span>
-    <span class="env-name">온도</span>
-    <strong class="env-val" id="tempVal">확인 중</strong>
-  </div>
-  <div class="env-divider"></div>
-  <div class="env-row" id="chipCo2">
-    <span class="env-icon">🫧</span>
-    <span class="env-name">CO₂</span>
-    <strong class="env-val" id="co2Val">확인 중</strong>
-    <span class="status-dot" id="airDot"></span>
   </div>
 
- <div id="plantWrap" class="loading"><svg id="plant" viewBox="0 0 300 310" role="img" aria-label="화분에 심긴 식물"><defs>
-<linearGradient id="pot"><stop stop-color="#a3634f"/><stop offset=".27" stop-color="#d69473"/>
-  <stop offset=".6" stop-color="#cf896b"/><stop offset="1" stop-color="#995743"/>
-</linearGradient><linearGradient id="rim" x2="0" y2="1"><stop stop-color="#efb495"/><stop offset="1" stop-color="#b8785e"/>
-</linearGradient><radialGradient id="shadow"><stop stop-color="#334d31" stop-opacity=".32"/><stop offset="1" stop-color="#334d31" stop-opacity="0"/>
-</radialGradient><radialGradient id="soil"><stop stop-color="#6b5242"/><stop offset="1" stop-color="#473328"/>
-</radialGradient><linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#315643"/><stop offset=".5" stop-color="#528665"/><stop offset="1" stop-color="#a3bd80"/>
-</linearGradient><linearGradient id="light" x2="1" y2="1"><stop stop-color="#c8d8a5"/><stop offset="1" stop-color="#688e63"/>
-</linearGradient><linearGradient id="pink" x2="0" y2="1"><stop stop-color="#ffe3db"/><stop offset=".48" stop-color="#eaa6aa"/><stop offset="1" stop-color="#ac566d"/>
-</linearGradient><linearGradient id="blush" x2="0" y2="1"><stop stop-color="#fff0e4"/><stop offset="1" stop-color="#da8395"/>
-</linearGradient><radialGradient id="core"><stop stop-color="#ffe7a1"/><stop offset=".75" stop-color="#e8b772"/><stop offset="1" stop-color="#b77a46"/>
-</radialGradient>
-<g id="leafArt"><path d="M0 0C17-6 21-30 48-40 63-45 77-45 94-53 91-26 76-9 53-2 32 5 15 1 0 0Z" fill="url(#leaf)"/>
-  <path d="M3-1C28-9 57-21 87-46 68-22 51-6 30 0 19 3 9 1 3-1Z" fill="url(#light)" opacity=".54"/><path d="M4-1Q53-17 87-46M33-12Q43-25 58-32M50-20Q59-19 71-25" fill="none" stroke="#d9e6ae" stroke-opacity=".7" stroke-linecap="round" stroke-width="1"/></g>
-<path id="petal" d="M0 1C-13-6-27-18-26-32-26-41-21-49-12-49-7-56 8-56 13-49 24-49 28-39 25-29 23-17 11-6 0 1Z"/>
-<path id="inner" d="M0 1C-12-7-18-23-13-30-8-36-2-33 0-37 5-34 14-37 16-28 19-17 10-5 0 1Z"/>
-</defs><ellipse cx="150" cy="291" rx="88" ry="18" fill="url(#shadow)"/>
-<path d="M88 235H212L204 272Q201 285 185 286H115Q99 285 96 272Z" fill="url(#pot)"/>
-<path d="M110 250Q112 266 117 276M119 251Q120 266 124 278M129 251L132 280M140 251L141 280M150 251V280M160 251L159 280M171 251L168 280M182 251L177 278M192 250L186 276" fill="none" stroke="#ffe4c5" stroke-opacity=".28" stroke-width="2" stroke-linecap="round"/><ellipse cx="150" cy="232" rx="68" ry="17" fill="url(#rim)"/><ellipse cx="150" cy="231" rx="58" ry="10" fill="url(#soil)"/><path d="M102 230l3-1m11 4 3 1m57-5 3-1m11 5 4-2" stroke="#ab8061" stroke-width="2" stroke-linecap="round"/>
-<g id="plantBody"><g id="plantSway"><g class="grown-only"><use href="#leafArt" transform="translate(150 212) scale(-0.63 0.61) rotate(26)" opacity="0.78"/>
-  <use href="#leafArt" transform="translate(149 189) scale(0.66 0.65) rotate(24)" opacity="0.9"/><use href="#leafArt" transform="translate(147 164) scale(-0.65 0.64) rotate(20)" opacity="0.78"/><use href="#leafArt" transform="translate(150 146) scale(-0.72 0.69) rotate(-4)" opacity="0.9"/><use href="#leafArt" transform="translate(153 137) scale(0.73 0.69) rotate(6)" opacity="0.78"/><use href="#leafArt" transform="translate(152 105) scale(0.52 0.57) rotate(-28)" opacity="0.9"/>
-  <use href="#leafArt" transform="translate(149 206) rotate(16) scale(.82)"/><use href="#leafArt" transform="translate(149 191) scale(-.68 .68) rotate(15)"/><use href="#leafArt" transform="translate(151 120) rotate(-13) scale(.61)"/><use href="#leafArt" transform="translate(151 109) scale(-.57 .57) rotate(-8)"/></g><path d="M150 235C147 207 140 188 146 163S163 116 150 84" fill="none" stroke="#3b644b" stroke-width="6" stroke-linecap="round"/>
-  <path d="M149 233C145 202 141 187 147 163S161 115 149 85" fill="none" stroke="#9fb982" stroke-width="1.5" stroke-linecap="round"/><use href="#leafArt" transform="translate(146 173) scale(-1 .94) rotate(-6)"/><use href="#leafArt" transform="translate(148 156) rotate(7) scale(.9)"/>
-  <use style="opacity:calc(1 - var(--bloom-opacity, 0)); transition:opacity 1s" href="#leafArt" transform="translate(150 85) rotate(-39) scale(.43)"/>
+  <div id="plantWrap" class="sprout">
+    <svg id="plant" viewBox="0 0 300 310" role="img" aria-label="화분에 심긴 식물">
+      <defs>
+        <linearGradient id="pot"><stop stop-color="#a3634f"/><stop offset=".27" stop-color="#d69473"/>
+          <stop offset=".6" stop-color="#cf896b"/><stop offset="1" stop-color="#995743"/>
+        </linearGradient>
+        <linearGradient id="rim" x2="0" y2="1"><stop stop-color="#efb495"/><stop offset="1" stop-color="#b8785e"/>
+        </linearGradient>
+        <radialGradient id="shadow"><stop stop-color="#334d31" stop-opacity=".32"/><stop offset="1" stop-color="#334d31" stop-opacity="0"/>
+        </radialGradient>
+        <radialGradient id="soil"><stop stop-color="#6b5242"/><stop offset="1" stop-color="#473328"/>
+        </radialGradient>
+        <linearGradient id="leaf" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#315643"/><stop offset=".5" stop-color="#528665"/><stop offset="1" stop-color="#a3bd80"/>
+        </linearGradient>
+        <linearGradient id="light" x2="1" y2="1"><stop stop-color="#c8d8a5"/><stop offset="1" stop-color="#688e63"/>
+        </linearGradient>
+        <linearGradient id="pink" x2="0" y2="1"><stop stop-color="#ffe3db"/><stop offset=".48" stop-color="#eaa6aa"/><stop offset="1" stop-color="#ac566d"/>
+        </linearGradient>
+        <linearGradient id="blush" x2="0" y2="1"><stop stop-color="#fff0e4"/><stop offset="1" stop-color="#da8395"/>
+        </linearGradient>
+        <radialGradient id="core"><stop stop-color="#ffe7a1"/><stop offset=".75" stop-color="#e8b772"/><stop offset="1" stop-color="#b77a46"/>
+        </radialGradient>
+        <g id="leafArt">
+          <path d="M0 0C17-6 21-30 48-40 63-45 77-45 94-53 91-26 76-9 53-2 32 5 15 1 0 0Z" fill="url(#leaf)"/>
+          <path d="M3-1C28-9 57-21 87-46 68-22 51-6 30 0 19 3 9 1 3-1Z" fill="url(#light)" opacity=".54"/>
+          <path d="M4-1Q53-17 87-46M33-12Q43-25 58-32M50-20Q59-19 71-25" fill="none" stroke="#d9e6ae" stroke-opacity=".7" stroke-linecap="round" stroke-width="1"/>
+        </g>
+        <path id="petal" d="M0 1C-13-6-27-18-26-32-26-41-21-49-12-49-7-56 8-56 13-49 24-49 28-39 25-29 23-17 11-6 0 1Z"/>
+        <path id="inner" d="M0 1C-12-7-18-23-13-30-8-36-2-33 0-37 5-34 14-37 16-28 19-17 10-5 0 1Z"/>
+      </defs>
+      <ellipse cx="150" cy="291" rx="88" ry="18" fill="url(#shadow)"/>
+      <path d="M88 235H212L204 272Q201 285 185 286H115Q99 285 96 272Z" fill="url(#pot)"/>
+      <path d="M110 250Q112 266 117 276M119 251Q120 266 124 278M129 251L132 280M140 251L141 280M150 251V280M160 251L159 280M171 251L168 280M182 251L177 278M192 250L186 276" fill="none" stroke="#ffe4c5" stroke-opacity=".28" stroke-width="2" stroke-linecap="round"/>
+      <ellipse cx="150" cy="232" rx="68" ry="17" fill="url(#rim)"/>
+      <ellipse cx="150" cy="231" rx="58" ry="10" fill="url(#soil)"/>
+      <path d="M102 230l3-1m11 4 3 1m57-5 3-1m11 5 4-2" stroke="#ab8061" stroke-width="2" stroke-linecap="round"/>
+      <g id="plantBody">
+        <g id="plantSway">
+          <g class="grown-only">
+            <use href="#leafArt" transform="translate(150 212) scale(-0.63 0.61) rotate(26)" opacity="0.78"/>
+            <use href="#leafArt" transform="translate(149 189) scale(0.66 0.65) rotate(24)" opacity="0.9"/>
+            <use href="#leafArt" transform="translate(147 164) scale(-0.65 0.64) rotate(20)" opacity="0.78"/>
+            <use href="#leafArt" transform="translate(150 146) scale(-0.72 0.69) rotate(-4)" opacity="0.9"/>
+            <use href="#leafArt" transform="translate(153 137) scale(0.73 0.69) rotate(6)" opacity="0.78"/>
+            <use href="#leafArt" transform="translate(152 105) scale(0.52 0.57) rotate(-28)" opacity="0.9"/>
+            <use href="#leafArt" transform="translate(149 206) rotate(16) scale(.82)"/>
+            <use href="#leafArt" transform="translate(149 191) scale(-.68 .68) rotate(15)"/>
+            <use href="#leafArt" transform="translate(151 120) rotate(-13) scale(.61)"/>
+            <use href="#leafArt" transform="translate(151 109) scale(-.57 .57) rotate(-8)"/>
+          </g>
+          <path d="M150 235C147 207 140 188 146 163S163 116 150 84" fill="none" stroke="#3b644b" stroke-width="6" stroke-linecap="round"/>
+          <path d="M149 233C145 202 141 187 147 163S161 115 149 85" fill="none" stroke="#9fb982" stroke-width="1.5" stroke-linecap="round"/>
+          <use href="#leafArt" transform="translate(146 173) scale(-1 .94) rotate(-6)"/>
+          <use href="#leafArt" transform="translate(148 156) rotate(7) scale(.9)"/>
+          <use style="opacity:calc(1 - var(--bloom-opacity, 0)); transition:opacity 1s" href="#leafArt" transform="translate(150 85) rotate(-39) scale(.43)"/>
 
-  <!-- 줄기 끝에 붙는 꽃봉오리 -->
-<g transform="translate(150 84)" aria-hidden="true">
-  <g id="flowerBud">
-    <path d="M0 1 C-9-3 -12-12 -7-18 Q-3-23 1-25
-             Q9-21 10-14 C12-6 6-1 0 1Z"
-          fill="url(#pink)" stroke="#a65569" stroke-width="1"/>
-    <path d="M0-2 Q-4-10 1-22"
-          fill="none" stroke="#ffe1e7" stroke-width="1.5"
-          stroke-linecap="round"/>
-    <path d="M0 2 Q-8 0 -9-8 Q-3-6 0-2
-             Q4-7 9-9 Q7-1 0 2Z"
-          fill="#537658"/>
-  </g>
-</g>
+          <!-- 줄기 끝에 붙는 꽃봉오리 -->
+          <g transform="translate(150 84)" aria-hidden="true">
+            <g id="flowerBud">
+              <path d="M0 1 C-9-3 -12-12 -7-18 Q-3-23 1-25 Q9-21 10-14 C12-6 6-1 0 1Z" fill="url(#pink)" stroke="#a65569" stroke-width="1"/>
+              <path d="M0-2 Q-4-10 1-22" fill="none" stroke="#ffe1e7" stroke-width="1.5" stroke-linecap="round"/>
+              <path d="M0 2 Q-8 0 -9-8 Q-3-6 0-2 Q4-7 9-9 Q7-1 0 2Z" fill="#537658"/>
+            </g>
+          </g>
 
-<g transform="translate(150 84)"><g style="transform-box:view-box; transform-origin:0 0; transform:scale(var(--bloom-scale, .35)); opacity:var(--bloom-opacity, 0); transition:transform 1.8s ease-out, opacity 1.4s ease-out"><g fill="url(#pink)" stroke="#a65569" stroke-opacity=".24" stroke-width=".9"><use href="#petal" transform="rotate(-11) scale(.96 1)"/><use href="#petal" transform="rotate(60) scale(.92 .94)"/><use href="#petal" transform="rotate(131) scale(.99 .90)"/><use href="#petal" transform="rotate(202) scale(1 .88)"/><use href="#petal" transform="rotate(278) scale(.9 .94)"/></g><g fill="url(#blush)" opacity=".93"><use href="#inner" transform="rotate(23)"/><use href="#inner" transform="rotate(95) scale(.9)"/><use href="#inner" transform="rotate(169)"/><use href="#inner" transform="rotate(244) scale(.95)"/><use href="#inner" transform="rotate(316) scale(.92)"/></g><path d="M-7-1Q-10-12-14-18M3-7Q8-14 11-19M8 3Q15 6 20 12M-5 5Q-8 12-12 17" fill="none" stroke="#fff1e3" stroke-opacity=".7" stroke-linecap="round"/><circle r="10.5" fill="url(#core)"/><g fill="#fff1bc"><circle cx="-4" cy="-4" r="1.6"/><circle cx="2" cy="-5" r="1.4"/><circle cx="5" cy="1" r="1.5"/><circle cx="-2" cy="3" r="1.7"/></g></g></g>
-<g class="fx-hot" fill="#77bcca" stroke="#f7fffc"><path d="M228 97Q218 110 228 112Q238 110 228 97Z"/><path d="M72 111Q65 120 72 122Q79 120 72 111Z"/></g><g class="fx-cold" stroke="#719eaa" stroke-width="2" stroke-linecap="round"><path d="M229 99v12m-6-6h12m-10-4 8 8m0-8-8 8M73 109v10m-5-5h10"/></g></g></g><path d="M83 236Q150 255 217 236" fill="none" stroke="#db9a7a" stroke-width="5" stroke-linecap="round"/>
-</svg></div>
+          <g transform="translate(150 84)">
+            <g style="transform-box:view-box; transform-origin:0 0; transform:scale(var(--bloom-scale, .35)); opacity:var(--bloom-opacity, 0); transition:transform 1.8s ease-out, opacity 1.4s ease-out">
+              <g fill="url(#pink)" stroke="#a65569" stroke-opacity=".24" stroke-width=".9">
+                <use href="#petal" transform="rotate(-11) scale(.96 1)"/>
+                <use href="#petal" transform="rotate(60) scale(.92 .94)"/>
+                <use href="#petal" transform="rotate(131) scale(.99 .90)"/>
+                <use href="#petal" transform="rotate(202) scale(1 .88)"/>
+                <use href="#petal" transform="rotate(278) scale(.9 .94)"/>
+              </g>
+              <g fill="url(#blush)" opacity=".93">
+                <use href="#inner" transform="rotate(23)"/>
+                <use href="#inner" transform="rotate(95) scale(.9)"/>
+                <use href="#inner" transform="rotate(169)"/>
+                <use href="#inner" transform="rotate(244) scale(.95)"/>
+                <use href="#inner" transform="rotate(316) scale(.92)"/>
+              </g>
+              <path d="M-7-1Q-10-12-14-18M3-7Q8-14 11-19M8 3Q15 6 20 12M-5 5Q-8 12-12 17" fill="none" stroke="#fff1e3" stroke-opacity=".7" stroke-linecap="round"/>
+              <circle r="10.5" fill="url(#core)"/>
+              <g fill="#fff1bc">
+                <circle cx="-4" cy="-4" r="1.6"/>
+                <circle cx="2" cy="-5" r="1.4"/>
+                <circle cx="5" cy="1" r="1.5"/>
+                <circle cx="-2" cy="3" r="1.7"/>
+              </g>
+            </g>
+          </g>
+          <g class="fx-hot" fill="#77bcca" stroke="#f7fffc">
+            <path d="M228 97Q218 110 228 112Q238 110 228 97Z"/>
+            <path d="M72 111Q65 120 72 122Q79 120 72 111Z"/>
+          </g>
+          <g class="fx-cold" stroke="#719eaa" stroke-width="2" stroke-linecap="round">
+            <path d="M229 99v12m-6-6h12m-10-4 8 8m0-8-8 8M73 109v10m-5-5h10"/>
+          </g>
+        </g>
+      </g>
+      <path d="M83 236Q150 255 217 236" fill="none" stroke="#db9a7a" stroke-width="5" stroke-linecap="round"/>
+    </svg>
+  </div>
 
   <!-- 성장도 -->
   <div id="barWrap"><div id="barFill"></div></div>
@@ -749,9 +751,6 @@
 
   <!-- 하단 액션 -->
   <div class="actions">
-    <button class="act" id="btnWater">
-      <span class="circle"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 2.5C12 2.5 5.5 10 5.5 14.5a6.5 6.5 0 0 0 13 0C18.5 10 12 2.5 12 2.5Z"/></svg></span>
-      <span id="waterLabel">물주기</span>
     <button class="act" id="btnWater" disabled>
       <span class="circle"><svg viewBox="0 0 24 24" fill="#fff"><path d="M12 2.500C12 2.500 5.500 10 5.500 14.500a6.500 6.500 0 0 0 13 0C18.500 10 12 2.500 12 2.500Z"/></svg></span>
       <span id="waterLabel">물주기 확인 중</span>
@@ -827,7 +826,6 @@ async function api(path, method = "GET", body = null) {
   return json.data;
 }
 
-
 const mockState = {
   growth: 75,
   stage: "growing",
@@ -842,25 +840,12 @@ async function mockApi(path, method, body) {
   if (path === "/game/state") return JSON.parse(JSON.stringify(mockState));
   if (path === "/mission/current") return { distinctCount: 3, goal: 5, state: "collecting", reward: null };
 
-const mockState = { growth: 42, stage: "growing",
-  environment: { temperature: "normal", co2: "normal" }, nutrients: { basic: 1, advanced: 2, premium: 0 }, waterAvailable: true };
-function mockGrowth(growth) {
-  mockState.growth = growth;
-  mockState.stage = growth >= CONFIG.BLOOM_AT ? "flowering"
-    : growth < CONFIG.SPROUT_UNTIL ? "sprout" : "growing";
-}
-async function mockApi(path, method, body) {
-  if (path === "/game/state") return JSON.parse(JSON.stringify(mockState));
-  if (path === "/mission/current") return { distinctCount: 3, goal: 5, state: "collecting", reward: null };
-
-
   if (path === "/game/water") {
     if (!mockState.waterAvailable) {
       const e = new Error("오늘은 이미 물을 줬어요");
       e.status = 409;
       throw e;
     }
-
     if (mockState.growth >= 79 && mockState.growth < 80) {
       const e = new Error("개화 전 물주기 성장도 한도에 도달했어요");
       e.status = 409;
@@ -876,21 +861,6 @@ async function mockApi(path, method, body) {
     mockState.nutrients[body.grade]--;
     mockState.growth = Math.min(100, mockState.growth + add);
     return {};
-
-    const maximum = mockState.growth < CONFIG.BLOOM_AT ? CONFIG.BLOOM_AT - 1 : 100;
-    mockGrowth(Math.min(maximum, mockState.growth + 1));
-    mockState.waterAvailable = false;
-    return { growth: mockState.growth, stage: mockState.stage, waterAvailable: false };
-  }
-
-  if (path === "/game/nutrients") {
-    const grade = body.grade;
-    const add = { basic: 10, advanced: 20, premium: 30 }[grade];
-    if (!mockState.nutrients[grade]) { const e = new Error("해당 등급 영양제가 없어요"); e.status = 409; throw e; }
-    mockState.nutrients[grade]--;
-    mockGrowth(Math.min(100, mockState.growth + add));
-    return { growth: mockState.growth, stage: mockState.stage, grade, remaining: mockState.nutrients[grade] };
-
   }
 }
 
@@ -921,7 +891,7 @@ function render(s) {
   state = s;
   try { localStorage.setItem("lastState", JSON.stringify(s)); } catch (e) {}
 
-    const growth = Math.max(0, Math.min(100, Number(s.growth) || 0));
+  const growth = Math.max(0, Math.min(100, Number(s.growth) || 0));
   const { SPROUT_UNTIL, BLOOM_AT } = CONFIG;
 
   const stageCls = growth >= BLOOM_AT
@@ -937,17 +907,13 @@ function render(s) {
   );
   const flowerProgress = clamp01((growth - BLOOM_AT) / (100 - BLOOM_AT));
 
-  // 단계의 끝 크기와 다음 단계의 시작 크기를 같게 유지
   const growScale = stageCls === "sprout"
     ? lerp(0.68, 0.76, sproutProgress)
     : stageCls === "growing"
       ? lerp(0.76, 0.94, leafProgress)
       : lerp(0.94, 1.02, flowerProgress);
 
-  // 30을 넘긴 뒤 추가 잎과 가지가 점차 선명해짐
   const extraLeaves = leafProgress;
-
-  // 80에서 작은 꽃이 보이고 100에서 완전히 피어남
   const bloomScale = lerp(0.35, 1, flowerProgress);
   const bloomOpacity = stageCls === "bloom"
     ? lerp(0.65, 1, flowerProgress)
@@ -969,8 +935,6 @@ function render(s) {
     });
   }
 
-  
-
   app.style.setProperty("--sky-top", c.top);
   app.style.setProperty("--sky-bottom", c.bottom);
   $("airDot").style.background = c.dot;
@@ -978,7 +942,7 @@ function render(s) {
   $("tempVal").textContent = s.temperatureC != null ? `${s.temperatureC}°C` : "--°C";
   $("co2Val").textContent = s.co2Ppm != null ? `${s.co2Ppm} ppm` : "-- ppm";
 
-   $("barFill").style.width = `${growth}%`;
+  $("barFill").style.width = `${growth}%`;
   $("barText").textContent = growth >= 100
     ? "활짝 피었어요! 🌸"
     : growth >= BLOOM_AT
@@ -987,36 +951,6 @@ function render(s) {
 
   const canWater = s.waterAvailable === true;
   $("waterLabel").textContent = canWater ? "물주기 가능" : "물주기 완료";
-const TEMPERATURE = {
-  low: { label: "저온", cls: "cold" },
-  normal: { label: "적정", cls: "" },
-  high: { label: "고온", cls: "hot" },
-};
-const CO2 = {
-  low: { label: "낮음", sky: "#CFE9A0" },
-  normal: { label: "보통", sky: "#F3E6A8" },
-  high: { label: "높음", sky: "#C9CBC9" },
-};
-const STAGES = { sprout: "sprout", growing: "growing", flowering: "bloom" };
-
-function render(s) {
-  state = s;
-  const stage = STAGES[s.stage] ||
-    (s.growth >= CONFIG.BLOOM_AT ? "bloom" : s.growth < CONFIG.SPROUT_UNTIL ? "sprout" : "growing");
-  const t = TEMPERATURE[s.environment?.temperature];
-  const c = CO2[s.environment?.co2];
-  plantWrap.className = `${stage} ${t?.cls || ""}`.trim();
-  app.style.setProperty("--sky", c?.sky || "#F4F1DF");
-  $("tempVal").textContent = t?.label || "확인 중";
-  $("co2Val").textContent = c?.label || "확인 중";
-
-  $("barFill").style.width = Math.min(100, s.growth) + "%";
-  $("barText").textContent = stage === "bloom"
-    ? `성장도 ${s.growth} · 활짝 피었어요! 🌸`
-    : `성장도 ${s.growth} · 개화까지 ${Math.max(0, CONFIG.BLOOM_AT - s.growth)} 남았어요`;
-
-  const canWater = s.waterAvailable === true;
-  $("waterLabel").textContent = canWater ? "물주기 가능" : "오늘 물주기 완료";
   $("btnWater").classList.toggle("off", !canWater);
   $("btnWater").disabled = !canWater;
 
@@ -1024,7 +958,6 @@ function render(s) {
   const total = (n.basic || 0) + (n.advanced || 0) + (n.premium || 0);
   $("badge").hidden = total === 0;
   $("badge").textContent = total;
-  $("badge").hidden = total === 0; $("badge").textContent = total;
   $("btnNutri").disabled = false;
   $("btnNutri").classList.toggle("off", total === 0);
 
@@ -1035,13 +968,17 @@ function render(s) {
 }
 
 let announcedRewardMission = null;
+
+/* [수정 4] renderMission: 중복 대입 제거 */
 function renderMission(m) {
-  if (!m) { $("missionLabel").textContent = "미션 0/5"; return; }
-  $("missionLabel").textContent = `미션 ${m.distinctCount}/${m.goal}`;
   const count = m?.distinctCount ?? 0;
   const goal = m?.goal ?? 5;
-  $("missionLabel").textContent = m?.state === "completed" ? "미션 완료"
-    : count > goal ? `미션 후보 ${count}개` : `미션 ${count}/${goal}`;
+  $("missionLabel").textContent = m?.state === "completed"
+    ? "미션 완료"
+    : count > goal
+      ? `미션 후보 ${count}개`
+      : `미션 ${count}/${goal}`;
+
   if (m?.state === "completed" && m.reward && m.missionId !== announcedRewardMission) {
     const g = { basic: "일반", advanced: "고급", premium: "최고급" }[m.reward.grade] || "";
     announcedRewardMission = m.missionId;
@@ -1120,25 +1057,17 @@ $("btnWater").onclick = () => act(async () => {
   }
 });
 
+/* [수정 5] btnCollect: 임의 700ms 타이머 해제 제거 */
 $("btnCollect").onclick = () => act(async () => {
   setCollecting(true);
   toast("주변 센서 데이터를 확인하고 있어요");
   try {
     await refreshAll();
   } finally {
-    setTimeout(() => setCollecting(false), 700);
+    if (!callNative("isCollecting") && !MOCK) {
+      setCollecting(false);
+    }
   }
-  if (!state || !state.waterAvailable) return;
-  const before = state.growth;
-  try {
-    const result = await request("/game/water", "POST");
-    applyGameChange(result);
-    const gain = result.growth - before;
-    toast(gain > 0 ? `물을 줬어요 💧 성장도 +${gain}` : "물을 줬어요 💧 성장도 상한에 도달했어요");
-  } catch (e) {
-    toast(e.status === 409 ? "오늘은 이미 물을 줬어요" : "물주기에 실패했어요");
-  }
-  await refreshState();
 });
 
 $("btnNutri").onclick = () => {
@@ -1163,42 +1092,8 @@ document.querySelectorAll(".grade").forEach(btn => btn.onclick = () => act(async
     toast(e.status === 409 ? "영양제가 부족하거나 사용할 수 없어요" : "영양제 사용에 실패했어요");
     await refreshState();
   }
-  const grade = btn.dataset.grade; closeSheet();
-  try {
-    const result = await request("/game/nutrients", "POST", { grade });
-    applyGameChange({
-      growth: result.growth,
-      stage: result.stage,
-      nutrients: { ...state.nutrients, [result.grade]: result.remaining },
-    });
-    toast("영양제를 사용했어요 ✨");
-  } catch (e) {
-    toast(e.status === 409 ? "해당 등급 영양제가 없어요" : "영양제 사용에 실패했어요");
-  }
-  await refreshState();
 }));
 
-$("btnBook").onclick = () => {
-  const g = (state && state.growth) || 0;
-  const items = [
-    { icon: "🌱", name: "새싹", desc: "성장도 0 이상", unlocked: true },
-    { icon: "🌿", name: "무럭무럭 잎새", desc: `성장도 ${CONFIG.SPROUT_UNTIL} 달성`, unlocked: g >= CONFIG.SPROUT_UNTIL },
-    { icon: "🌸", name: "활짝 핀 꽃", desc: `성장도 ${CONFIG.BLOOM_AT} 달성`, unlocked: g >= CONFIG.BLOOM_AT },
-  ];
-  $("bookList").innerHTML = items.map(it => `
-    <div class="book-item ${it.unlocked ? "" : "locked"}">
-      <span class="book-icon">${it.icon}</span>
-      <div><b>${it.unlocked ? it.name : "???"}</b><small>${it.desc}</small></div>
-    </div>
-  `).join("");
-  app.classList.add("book-open");
-};
-
-$("btnMission").onclick = () => {
-  window.location.href = "./mission.html";
-};
-
-console.log("MOCK:", MOCK, "state:", mockState);
 $("btnMission").onclick = () => {
   if (NATIVE) callNative("openMission");
   else location.href = "mission.html" + (MOCK ? "?mock" : "");
@@ -1219,7 +1114,6 @@ function renderBook() {
   }).join("");
 }
 $("btnBook").onclick = () => { renderBook(); app.classList.add("book-open"); };
-$("bookClose").onclick = closeSheet;
 
 setCollecting(MOCK || !!callNative("isCollecting"));
 refreshAll();
