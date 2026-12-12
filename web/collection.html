@@ -410,6 +410,7 @@ function renderDebug() {
   appendBleDevices(lines, "최근 캠퍼스 센서 후보", ble?.campusDevices, registrations);
   appendBleDevices(lines, "최근 일반 광고", ble?.otherDevices, registrations);
 
+  lines.push("", "BLE 광고는 진단 창을 열어 둔 동안 기록돼요.");
   lines.push("", "API-03 최근 전송");
   for (const batch of batches.slice(0, 5)) {
     lines.push(`${batch.batchId.slice(0, 8)} · ${BATCH_STATUS[batch.status]} · 승인 ${batch.accepted ?? "—"} / 거부 ${batch.rejected ?? "—"}`);
@@ -523,7 +524,7 @@ function updateDebugVisibility() {
 }
 $("collectionDebug").addEventListener("toggle", updateDebugVisibility);
 window.addEventListener("pagehide", () => callNative("setBleDiagnosticsVisible", false));
-window.addEventListener("pageshow", event => { if (event.persisted) updateDebugVisibility(); });
+window.addEventListener("pageshow", updateDebugVisibility);
 $("btnResult").onclick = goMission;
 $("btnHome").onclick = () => {
   if (NATIVE) callNative("openHome");

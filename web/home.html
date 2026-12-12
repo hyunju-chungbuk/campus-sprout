@@ -381,6 +381,18 @@
     box-shadow: 0 4px 10px rgba(24, 36, 12, 0.25);
   }
 
+  #btnRetryStatus {
+    min-height: 36px;
+    padding: 4px 14px;
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    border-radius: 999px;
+    background: var(--chip-bg);
+    color: #fff;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+  }
+
   /* 하단 액션 */
   .actions {
     display: grid;
@@ -752,7 +764,8 @@
 
   <div class="growth-panel">
     <div id="barWrap" role="progressbar" aria-label="성장도" aria-valuemin="0" aria-valuemax="100"><div id="barFill"></div></div>
-    <div id="barText">성장도 불러오는 중…</div>
+    <div id="barText" aria-live="polite">성장도 불러오는 중…</div>
+    <button type="button" id="btnRetryStatus" hidden>상태 다시 불러오기</button>
   </div>
 
   <!-- 하단 액션 -->
@@ -802,6 +815,7 @@ const CONFIG = {
   BLOOM_AT: 80,
   SPROUT_UNTIL: 30,
   REFRESH_MS: 5 * 60 * 1000,
+  REQUEST_TIMEOUT_MS: 10_000,
 };
 
 const NATIVE = window.Android || null;
@@ -823,15 +837,32 @@ function clientId() {
 
 async function api(path, method = "GET", body = null) {
   const base = callNative("getBaseUrl") || CONFIG.BASE_URL;
-  const res = await fetch(base + path, {
-    method,
-    headers: { "Content-Type": "application/json", "X-Client-Id": clientId() },
-    body: body ? JSON.stringify(body) : (method === "POST" ? "{}" : undefined),
-  });
-  let json = null;
-  try { json = await res.json(); } catch (e) {}
-  if (!res.ok) { const err = new Error((json && json.message) || "요청 실패"); err.status = res.status; throw err; }
-  return json.data;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), CONFIG.REQUEST_TIMEOUT_MS);
+  try {
+    const res = await fetch(base + path, {
+      method,
+      cache: "no-store",
+      headers: { "Content-Type": "application/json", "X-Client-Id": clientId() },
+      body: body ? JSON.stringify(body) : (method === "POST" ? "{}" : undefined),
+      signal: controller.signal,
+    });
+    const json = await res.json().catch(error => {
+      if (controller.signal.aborted) throw error;
+      return null;
+    });
+    if (!res.ok) {
+      const error = new Error(json?.message || "요청 실패");
+      error.status = res.status;
+      throw error;
+    }
+    if (!json?.data || typeof json.data !== "object" || Array.isArray(json.data)) {
+      throw new Error("응답 데이터가 없어요");
+    }
+    return json.data;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 const request = (p, m, b) => MOCK ? window.gameMock.api(p, m, b) : api(p, m, b);
@@ -1004,17 +1035,54 @@ function resource(path, renderData, onError) {
   return { refresh, invalidate };
 }
 
-const gameState = resource("/game/state", render, error => {
-  toast(error.status === 404 ? "게임 상태가 없어요" : "서버에 연결할 수 없어요");
+let gameStateFailed = false;
+let missionFailed = false;
+
+function updateRetryButton() {
+  $("btnRetryStatus").hidden = !gameStateFailed && !missionFailed;
+}
+
+const gameState = resource("/game/state", data => {
+  render(data);
+  gameStateFailed = false;
+  updateRetryButton();
+}, error => {
+  gameStateFailed = true;
+  updateRetryButton();
+  if (!state) {
+    $("barText").textContent = error.status === 404 ? "게임 상태가 없어요" : "성장도를 불러오지 못했어요";
+    $("waterLabel").textContent = "물주기 상태 확인 실패";
+  } else {
+    toast("게임 상태를 갱신하지 못했어요");
+  }
 });
-const currentMission = resource("/mission/current", renderMission, error => {
-  if (error.status === 404) renderMission(null);
+const currentMission = resource("/mission/current", data => {
+  renderMission(data);
+  missionFailed = false;
+  updateRetryButton();
+}, error => {
+  missionFailed = error.status !== 404;
+  if (missionFailed) $("missionLabel").textContent = "미션 확인 실패";
+  else renderMission(null);
+  updateRetryButton();
 });
 
 function refreshAll() {
   setCollecting(MOCK ? window.gameMock.isCollecting() : !!callNative("isCollecting"));
   return Promise.all([gameState.refresh(), currentMission.refresh()]);
 }
+$("btnRetryStatus").onclick = async () => {
+  const button = $("btnRetryStatus");
+  button.disabled = true;
+  try {
+    if (gameStateFailed) gameState.invalidate();
+    if (missionFailed) currentMission.invalidate();
+    await refreshAll();
+  } finally {
+    button.disabled = false;
+  }
+};
+
 function applyGameChange(change) {
   gameState.invalidate();
   render({ ...state, ...change });
