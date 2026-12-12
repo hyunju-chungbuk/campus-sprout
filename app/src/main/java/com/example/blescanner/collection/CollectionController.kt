@@ -163,7 +163,6 @@ class CollectionController(
     init {
         scanner.onObservation = ::onObservation
         scanner.onReading = ::onReading
-        scanner.setDiagnosticListener(::onBleAdvertisement)
         scanner.onScanFailed = { if (state.phase == CollectionPhase.COLLECTING) stop(CollectionError.BLUETOOTH_OFF) }
     }
 
@@ -206,7 +205,13 @@ class CollectionController(
     fun setBleDiagnosticsVisible(visible: Boolean) {
         if (visible == bleDiagnosticsVisible) return
         bleDiagnosticsVisible = visible
-        if (visible) run(JsCallbacks.collectionReportScript(report))
+        if (visible) {
+            scanner.setDiagnosticListener(::onBleAdvertisement)
+            run(JsCallbacks.collectionReportScript(report))
+        } else {
+            scanner.setDiagnosticListener(null)
+            flushBleDiagnostics()
+        }
     }
 
     /** 사용자 정지: 로컬 스캔은 바로 끝나고, 백엔드는 백그라운드에서 flush → 완료 요청 → 세션 종료를 한다. */
@@ -253,7 +258,7 @@ class CollectionController(
         advertisement: BleAdvertisementDiagnostic,
         details: () -> BleAdvertisementDetails
     ) {
-        if (!active) return
+        if (!active || !bleDiagnosticsVisible) return
         bleHistory.record(advertisement, details)
         if (!blePublishQueued) {
             blePublishQueued = true
@@ -265,6 +270,12 @@ class CollectionController(
         blePublishQueued = false
         val updated = report.copy(ble = bleHistory.snapshot())
         if (bleDiagnosticsVisible) publishReport(updated) else report = updated
+    }
+
+    private fun flushBleDiagnostics() {
+        if (!blePublishQueued) return
+        scheduler.cancel(blePublish)
+        publishBleDiagnostics()
     }
 
     fun onVisitStatus(status: VisitStatus) {
@@ -294,8 +305,7 @@ class CollectionController(
         active = false
         scheduler.cancel(visitTick)
         scheduler.cancel(noSensorCheck)
-        scheduler.cancel(blePublish)
-        publishBleDiagnostics()
+        flushBleDiagnostics()
         visits.stop()
         scanner.stopScan()
         lastVisit = null

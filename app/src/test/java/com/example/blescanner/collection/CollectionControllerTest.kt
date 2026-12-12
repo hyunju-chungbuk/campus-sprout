@@ -93,7 +93,7 @@ class CollectionControllerTest {
         assertEquals(sensors, c.report.sensors)
     }
 
-    @Test fun diagnosticsAreThrottledAndCanBeOpenedAfterStopping() {
+    @Test fun diagnosticsAreOnlyCollectedWhileVisibleAndCanBeReopenedAfterStopping() {
         val c = newController()
         c.start()
         val parsed = BleAdvertisementDiagnostic(
@@ -107,8 +107,10 @@ class CollectionControllerTest {
             BleCachedName("sensor 1", "available"), emptyList(),
             listOf(BleServiceDataSample("181a", 7, "01 02"))
         )
+        assertEquals(null, scanner.diagnostic)
+        c.setBleDiagnosticsVisible(true)
         val reportsBefore = scripts.count { "onCollectionReport" in it }
-        scanner.diagnostic?.invoke(parsed) { detail }
+        checkNotNull(scanner.diagnostic).invoke(parsed) { detail }
         scanner.diagnostic?.invoke(rejected) { detail }
         scanner.diagnostic?.invoke(rejected) { detail }
         assertEquals(null, c.report.ble)
@@ -122,8 +124,11 @@ class CollectionControllerTest {
         assertEquals(3L, ble.campus.has181aData)
         assertEquals(mapOf("missing_name" to 2L), ble.campus.failures)
         assertEquals(3L, ble.campusDevices.single().received)
-        assertEquals(reportsBefore, scripts.count { "onCollectionReport" in it })
+        assertEquals(reportsBefore + 1, scripts.count { "onCollectionReport" in it })
 
+        c.setBleDiagnosticsVisible(false)
+        assertEquals(null, scanner.diagnostic)
+        c.stop()
         c.setBleDiagnosticsVisible(true)
         val reportCall = argumentsOf("onCollectionReport").last()
         val reportJson = JSONObject("{\"value\":$reportCall}").getString("value")
@@ -136,9 +141,8 @@ class CollectionControllerTest {
         assertEquals(-65, row.getInt("rssi"))
         assertEquals(2_000, row.getInt("lastSeenMillis"))
 
-        c.setBleDiagnosticsVisible(false)
-        c.stop()
         assertEquals(ble, c.report.ble)
+        c.setBleDiagnosticsVisible(false)
         c.start()
         assertEquals(null, c.report.ble)
     }

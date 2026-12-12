@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.graphics.Bitmap
 import android.os.Bundle
 import android.view.View
 import android.webkit.WebResourceRequest
@@ -132,7 +133,10 @@ class MainActivity : AppCompatActivity(), BridgeHost {
     override fun onDestroy() {
         // 화면 회전 등으로 다시 만들어질 때는 수집을 유지하고, 앱을 끝낼 때만 멈춘다.
         if (isFinishing) model.controller.shutdown()
-        if (model.controller.js === jsSink) model.controller.js = null
+        if (model.controller.js === jsSink) {
+            model.controller.setBleDiagnosticsVisible(false)
+            model.controller.js = null
+        }
         webView.removeJavascriptInterface(WebAppBridge.NAME)
         webView.destroy()
         super.onDestroy()
@@ -251,6 +255,11 @@ class MainActivity : AppCompatActivity(), BridgeHost {
 
     /** 번들된 web/ 파일을 제공하고, 페이지(와 JS 브리지)를 신뢰할 수 있는 주소에만 머물게 한다. */
     private inner class GameWebViewClient : WebViewClient() {
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            super.onPageStarted(view, url, favicon)
+            model.controller.setBleDiagnosticsVisible(false)
+        }
+
         override fun onPageFinished(view: WebView, url: String?) {
             super.onPageFinished(view, url)
             // 홈 화면으로 돌아왔을 때 화면이 미션·식물 상태를 다시 읽게 한다.
